@@ -1,0 +1,92 @@
+-- Window, layer, and workspace rules.
+
+hl.window_rule({
+    name = "suppress-maximize-events",
+    match = { class = ".*" },
+    suppress_event = "maximize",
+})
+
+hl.window_rule({
+    name = "float-thunar-rename",
+    match = { class = "^[Tt]hunar$", title = "^Rename .+" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-thunar-dialogs",
+    match = { class = "^[Tt]hunar$", title = "^(Rename .+|File Operation Progress)$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "fix-xwayland-drags",
+    match = {
+        class = "^$",
+        title = "^$",
+        xwayland = true,
+        float = true,
+        fullscreen = false,
+        pin = false,
+    },
+    no_focus = true,
+})
+
+hl.window_rule({
+    name = "move-hyprland-run",
+    match = { class = "hyprland-run" },
+    move = "20 monitor_h-120",
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-game-launcher",
+    match = { class = "^game-launcher$" },
+    float = true,
+    center = true,
+    size = "960 450",
+})
+
+hl.window_rule({
+    name = "float-office-launcher",
+    match = { class = "^office-launcher$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-comfyui-manager",
+    match = { class = "^comfyui-manager$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-zoom",
+    match = { class = "^zoom$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "pin-zoom-annotate-toolbar",
+    match = { class = "^zoom$", title = "^annotate_toolbar$" },
+    pin = true,
+    no_blur = true,
+    border_size = 0,
+})
+
+hl.window_rule({
+    name = "float-chromium-google-sign-in",
+    match = { class = "^chromium$", title = "^Sign in - Google Accounts - Chromium$" },
+    float = true,
+    center = true,
+})
+
+hl.window_rule({
+    name = "float-imv",
+    match = { class = "^imv$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-dneg-vpn-settings",
+    match = { class = "^python3$", title = "^DNEG VPN Settings$" },
+    float = true,
+})

@@ -1,111 +1,94 @@
-# Makefile for After Install Linux Setup
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := all
 
-# Variables
-INSTALL_DIR = ~/tools
-CONFIG_DIR = ~/.config
-REPO_URL = https://github.com/Ripax/after-install-linux.git
-PROJECT_DIR = after-install-linux
-DEPENDENCIES = curl git gnome-shell-extension-manager conky-all alacritty xbindkeys pcoip-client
+REPO_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+HOME_DIR ?= $(HOME)
+DEPENDENCIES = curl git gnome-shell-extension-manager conky-all kitty xbindkeys pcoip-client
+DRY_RUN ?= 0
 
-# Color codes
-GREEN = \033[0;32m
-CYAN = \033[0;36m
-YELLOW = \033[1;33m
-RED = \033[0;31m
-RESET = \033[0m
-BOLD = \033[1m
+.PHONY: all install install_files install_dependencies dry-run help
 
-# Define list of installation tasks
-TASKS = install_dependencies configure_system setup_programs cleanup
+all: install_files
 
-# Define default target
-.PHONY: all
-all: install_dependencies configure_system setup_programs cleanup
+install: install_files
 
-# Install required dependencies
+install_files:
+	@set -euo pipefail; \
+	dry_run="$(DRY_RUN)"; \
+	if [[ "$$dry_run" != 0 && "$$dry_run" != 1 ]]; then \
+		echo "DRY_RUN must be 0 or 1" >&2; exit 2; \
+	fi; \
+	ensure_directory() { \
+		if [[ "$$dry_run" == 1 ]]; then \
+			if [[ -d "$$1" ]]; then echo "Would keep directory $$1"; \
+			else echo "Would create directory $$1"; fi; \
+		else \
+			mkdir -p "$$1"; \
+		fi; \
+	}; \
+	install_file() { \
+		source="$$1"; destination="$$2"; \
+		if [[ ! -f "$$source" ]]; then \
+			echo "Missing source file: $$source" >&2; return 1; \
+		fi; \
+		ensure_directory "$$(dirname "$$destination")"; \
+		if [[ -e "$$destination" || -L "$$destination" ]]; then \
+			backup="$${destination}.backup.$$(date +%Y%m%d-%H%M%S)"; \
+			while [[ -e "$$backup" || -L "$$backup" ]]; do backup="$${backup}.1"; done; \
+			if [[ "$$dry_run" == 1 ]]; then \
+				echo "Would back up $$destination to $$backup"; \
+			else \
+				mv -- "$$destination" "$$backup"; \
+				echo "Backed up $$destination to $$backup"; \
+			fi; \
+		fi; \
+		if [[ "$$dry_run" == 1 ]]; then \
+			echo "Would install $$source -> $$destination"; \
+		else \
+			cp -a -- "$$source" "$$destination"; \
+			echo "Installed $$destination"; \
+		fi; \
+	}; \
+	install_tree() { \
+		source_dir="$$1"; destination_dir="$$2"; \
+		ensure_directory "$$destination_dir"; \
+		while IFS= read -r -d '' source; do \
+			relative="$${source#"$$source_dir"/}"; \
+			install_file "$$source" "$$destination_dir/$$relative"; \
+		done < <(find "$$source_dir" -type f -print0); \
+	}; \
+	ensure_directory "$(HOME_DIR)/MyWorks/bash"; \
+	ensure_directory "$(HOME_DIR)/tools/bin"; \
+	ensure_directory "$(HOME_DIR)/tools/ohmyposh/themes"; \
+	ensure_directory "$(HOME_DIR)/software"; \
+	install_tree "$(REPO_DIR)/tools/bash" "$(HOME_DIR)/MyWorks/bash"; \
+	install_file "$(REPO_DIR)/tools/ohmyposh/oh-my-posh" "$(HOME_DIR)/tools/bin/oh-my-posh"; \
+	install_file "$(REPO_DIR)/tools/ohmyposh/themes/htmldigger.json" "$(HOME_DIR)/tools/ohmyposh/themes/htmldigger.json"; \
+	install_file "$(REPO_DIR)/.bashrc" "$(HOME_DIR)/.bashrc"
+
+# Package installation is intentionally opt-in; `make` only deploys files.
+dry-run:
+	@$(MAKE) --no-print-directory DRY_RUN=1 install_files
+
 install_dependencies:
-	@echo "$(CYAN)Checking for dependencies...$(RESET)"
-	@for dep in $(DEPENDENCIES); do \
-		if ! dpkg -l | grep -q $$dep; then \
-			echo "$(CYAN)Installing $$dep...$(RESET)"; \
-			sudo apt install -y $$dep; \
+	@set -euo pipefail; \
+	dry_run="$(DRY_RUN)"; \
+	if [[ "$$dry_run" != 0 && "$$dry_run" != 1 ]]; then echo "DRY_RUN must be 0 or 1" >&2; exit 2; fi; \
+	for dep in $(DEPENDENCIES); do \
+		if ! dpkg-query -W -f='$${Status}' "$$dep" 2>/dev/null | grep -q 'install ok installed'; then \
+			if [[ "$$dry_run" == 1 ]]; then echo "Would run: sudo apt install -y $$dep"; \
+			else sudo apt install -y "$$dep"; fi; \
 		else \
-			echo "$(GREEN)$$dep is already installed.$(RESET)"; \
-		fi \
+			echo "$$dep is already installed."; \
+		fi; \
 	done
 
-# Create necessary directories if they don't exist
-make_directory:
-	@echo "$(CYAN)Checking if directories exist...$(RESET)"
-	@for dir in /software /games /jobs; do \
-		if [ ! -d $$dir ]; then \
-			echo "$(CYAN)Creating directory $$dir...$(RESET)"; \
-			mkdir -p $$dir; \
-			sudo chown $$USER:$$USER $$dir; \
-		else \
-			echo "$(GREEN)Directory $$dir already exists.$(RESET)"; \
-		fi \
-	done
-
-# Clone or update the repository
-clone_repo:
-	@echo "$(CYAN)Checking if repository exists...$(RESET)"
-	@if [ ! -d "$(PROJECT_DIR)" ]; then \
-		echo "$(CYAN)Cloning repository...$(RESET)"; \
-		git clone $(REPO_URL) $(PROJECT_DIR); \
-		curl -1sLf https://dl.anyware.hp.com/DeAdBCiUYInHcSTy/pcoip-client/cfg/setup/bash.deb.sh | sudo -E distro=ubuntu codename=jammy bash; \
-		echo "$(GREEN)Repository cloned successfully.$(RESET)"; \
-	else \
-		echo "$(GREEN)Repository already cloned.$(RESET)"; \
-	fi
-
-# Configure system settings (e.g., update configs, system tweaks)
-configure_system:
-	@echo "$(CYAN)Configuring system settings...$(RESET)"
-	@if [ ! -d "$(CONFIG_DIR)" ]; then \
-		echo "$(YELLOW)Creating configuration directory $(CONFIG_DIR)...$(RESET)"; \
-		mkdir -p $(CONFIG_DIR); \
-	else \
-		echo "$(GREEN)Configuration directory $(CONFIG_DIR) already exists.$(RESET)"; \
-	fi
-	@echo "$(GREEN)System configuration completed.$(RESET)"
-
-# Install programs or run post-install scripts
-setup_programs:
-	@echo "$(CYAN)Setting up programs...$(RESET)"
-	@if [ -d "$(PROJECT_DIR)" ]; then \
-		cd $(PROJECT_DIR) && ./install.sh; \
-		echo "$(GREEN)Programs set up successfully.$(RESET)"; \
-	else \
-		echo "$(RED)Repository directory $(PROJECT_DIR) does not exist. Clone it first!$(RESET)"; \
-		exit 1; \
-	fi
-
-# Cleanup any temporary files or directories
-cleanup:
-	@echo "$(CYAN)Cleaning up temporary files...$(RESET)"
-	@if [ -d "$(PROJECT_DIR)" ]; then \
-		rm -rf $(PROJECT_DIR); \
-		echo "$(GREEN)Cleanup complete.$(RESET)"; \
-	else \
-		echo "$(RED)No directory to clean. $(PROJECT_DIR) does not exist.$(RESET)"; \
-	fi
-
-# Install the project (or set up executables)
-install: all
-	@echo "$(CYAN)Installation complete!$(RESET)"
-
-# Target for uninstalling if needed
-uninstall:
-	@echo "$(RED)Uninstalling...$(RESET)"
-	@sudo rm -rf $(INSTALL_DIR)/$(PROJECT_DIR)
-	@rm -rf $(CONFIG_DIR)/$(PROJECT_DIR)
-	@echo "$(GREEN)Uninstallation complete.$(RESET)"
-
-# A 'help' target to show available commands
 help:
-	@echo "$(BOLD)Makefile commands:$(RESET)"
-	@echo "  make          - Run the full installation process"
-	@echo "  make install  - Run installation tasks"
-	@echo "  make uninstall - Uninstall the project"
-	@echo "  make help     - Show this help message"
+	@echo "make                 Install .bashrc, Bash tools, and Oh My Posh files"
+	@echo "make install         Same as make"
+	@echo "make dry-run         Preview directory, backup, and file install actions"
+	@echo "make DRY_RUN=1      Same preview mode for any supported target"
+	@echo "make install_dependencies  Install the optional Debian/Ubuntu packages"
+	@echo "make DRY_RUN=1 install_dependencies  Preview package install commands"
+	@echo "make help            Show this help"
