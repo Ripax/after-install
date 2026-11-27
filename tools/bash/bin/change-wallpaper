@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+
+set -u
+
+usage() {
+    echo "Usage: $(basename "$0") [wallpaper-directory]"
+}
+
+if [[ ${1:-} == "-h" || ${1:-} == "--help" ]]; then
+    usage
+    exit 0
+fi
+
+if (( $# > 1 )); then
+    usage >&2
+    exit 2
+fi
+
+pictures_dir="${XDG_PICTURES_DIR:-}"
+if [[ -z "$pictures_dir" ]] && command -v xdg-user-dir >/dev/null 2>&1; then
+    pictures_dir=$(xdg-user-dir PICTURES 2>/dev/null || true)
+fi
+pictures_dir="${pictures_dir:-$HOME/Pictures}"
+
+candidates=(
+    "${1:-${WALLPAPER_DIR:-}}"
+    "$pictures_dir/wallpapers"
+    "$pictures_dir/wallpaper"
+    "$HOME/dev/Dotfiles/Wallpapers"
+)
+
+wallpaper_dir=""
+for candidate in "${candidates[@]}"; do
+    if [[ -n "$candidate" && -d "$candidate" ]]; then
+        wallpaper_dir="$candidate"
+        break
+    fi
+done
+
+if [[ -z "$wallpaper_dir" ]]; then
+    echo "No wallpaper directory found. Set WALLPAPER_DIR or pass a directory path." >&2
+    exit 1
+fi
+
+for command in awww awww-daemon find shuf; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        echo "Error: '$command' is not installed." >&2
+        exit 1
+    fi
+done
+
+# Start awww-daemon if it is not already running.
+if ! pgrep -x "awww-daemon" >/dev/null 2>&1; then
+    awww-daemon >/dev/null 2>&1 &
+    sleep 1
+fi
+
+wallpaper=$(find "$wallpaper_dir" -type f \
+    \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \) \
+    -print0 | shuf -z -n 1)
+
+if [[ -z "$wallpaper" ]]; then
+    echo "No wallpaper images found in: $wallpaper_dir" >&2
+    exit 1
+fi
+
+if ! awww img "$wallpaper" \
+    --transition-type random \
+    --transition-duration 5 \
+    --transition-fps 60 \
+    --transition-pos 0.5,0.5; then
+    echo "Failed to set wallpaper: $wallpaper" >&2
+    exit 1
+fi
+
+echo "Wallpaper changed to:"
+echo "$wallpaper"
+
+if ! matugen --contrast 1 --source-color-index 0 image "$wallpaper"; then
+    echo "Wallpaper changed, but Matugen failed to generate system colors." >&2
+    exit 1
+fi

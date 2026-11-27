@@ -1,0 +1,62 @@
+#!/bin/bash
+
+set -u
+
+LOG_TAG="mount-jobs"
+
+log() {
+    echo "$1"
+    logger -t "$LOG_TAG" "$1"
+}
+
+mount_local() {
+    local device="$1"
+    local mountpoint="$2"
+    local filesystem="${3:-auto}"
+
+    mkdir -p "$mountpoint"
+
+    if mountpoint -q "$mountpoint"; then
+        log "Already mounted: $mountpoint"
+        return 0
+    fi
+
+    log "Mounting $device to $mountpoint..."
+
+    if mount -t "$filesystem" "$device" "$mountpoint"; then
+        log "Successfully mounted $device at $mountpoint"
+    else
+        log "ERROR: Failed to mount $device at $mountpoint"
+        return 1
+    fi
+}
+
+mount_network() {
+    local share="$1"
+    local mountpoint="$2"
+
+    mkdir -p "$mountpoint"
+
+    if mountpoint -q "$mountpoint"; then
+        log "Already mounted: $mountpoint"
+        return 0
+    fi
+
+    log "Mounting $share to $mountpoint..."
+
+    if mount -t cifs "$share" "$mountpoint" \
+        -o guest,uid=1000,gid=1000; then
+        log "Successfully mounted $share at $mountpoint"
+    else
+        log "ERROR: Failed to mount $share at $mountpoint"
+        return 1
+    fi
+}
+
+log "========== Starting jobs mounts =========="
+
+mount_local "/dev/sdb1" "/jobs/500GB" "auto"
+mount_local "/dev/nvme0n1p3" "/jobs/windows" "ntfs-3g"
+mount_network "//10.0.0.103/pokhran" "/jobs/pokhran"
+
+log "========== Jobs mounts completed =========="

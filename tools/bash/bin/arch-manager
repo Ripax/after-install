@@ -1,0 +1,370 @@
+#!/usr/bin/env bash
+
+# ==========================================
+# Arch Manager - Interactive TUI
+# Powered by Gum + Pacman
+# ==========================================
+
+set -uo pipefail
+
+APP="Arch Manager"
+VERSION="2.0"
+
+# Theme
+CYAN="#7dcfff"
+BLUE="#7aa2f7"
+GREEN="#9ece6a"
+RED="#f7768e"
+YELLOW="#e0af68"
+MUTED="#565f89"
+
+# Check dependencies
+for cmd in gum pacman sudo; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        printf 'Missing dependency: %s\n' "$cmd"
+        exit 1
+    fi
+done
+
+# UI helpers
+style() {
+    gum style \
+        --border rounded \
+        --border-foreground "$CYAN" \
+        --padding "1 3" \
+        --margin "1 0" \
+        "$@"
+}
+
+message() {
+    gum style --foreground "$GREEN" "$1"
+}
+
+error() {
+    gum style --foreground "$RED" "$1"
+}
+
+info() {
+    gum style --foreground "$YELLOW" "$1"
+}
+
+pause() {
+    echo
+    gum style --foreground "$MUTED" "Press Enter to continue..."
+    read -r || true
+}
+
+header() {
+    clear
+
+    gum style \
+        --border double \
+        --border-foreground "$CYAN" \
+        --align center \
+        --width 64 \
+        --padding "1 2" \
+        "$(gum style --foreground "$CYAN" --bold '󰣇  ARCH MANAGER') 
+$(gum style --foreground "$MUTED" "PACKAGE MANAGEMENT • v$VERSION")"
+
+    echo
+}
+
+# Execute a privileged operation
+run_privileged() {
+    sudo "$@"
+}
+
+# Select one package from a list
+select_package() {
+    local placeholder="$1"
+    local packages="$2"
+
+    [[ -z "$packages" ]] && return 1
+
+    printf '%s\n' "$packages" |
+        gum filter \
+            --placeholder "$placeholder" \
+            --indicator "➜" \
+            --match.foreground "$CYAN" \
+            --selected.foreground "$GREEN"
+}
+
+# INSTALL
+install_package() {
+    header
+
+    style "󰐉  INSTALL PACKAGE"
+
+    local source package helper
+
+    source="Official Repository"
+
+    if command -v yay >/dev/null 2>&1 ||
+       command -v paru >/dev/null 2>&1; then
+
+        source=$(gum choose \
+            "Official Repository" \
+            "AUR")
+
+        [[ -z "$source" ]] && return
+    fi
+
+    if [[ "$source" == "AUR" ]]; then
+        if command -v paru >/dev/null 2>&1; then
+            helper="paru"
+        else
+            helper="yay"
+        fi
+
+        package=$(gum input \
+            --placeholder "Enter AUR package name" \
+            --prompt "Package > ")
+
+        [[ -z "$package" ]] && return
+
+        if ! gum confirm "Install $package from AUR?"; then
+            return
+        fi
+
+        "$helper" -S --needed "$package"
+        pause
+        return
+    fi
+
+    info "Loading repository packages..."
+
+    package=$(select_package \
+        "Search official repository packages..." \
+        "$(pacman -Slq | sort -u)") || return
+
+    [[ -z "$package" ]] && return
+
+    echo
+    pacman -Si "$package"
+
+    if gum confirm "Install $package?"; then
+        run_privileged pacman -S --needed "$package"
+    fi
+
+    pause
+}
+
+# UNINSTALL
+
+uninstall_package() {
+    header
+
+    style "󰆴  REMOVE PACKAGE"
+
+    info "Loading installed packages..."
+
+    local packages package option
+
+    packages=$(pacman -Qq | sort)
+
+    if [[ -z "$packages" ]]; then
+        error "No installed packages found."
+        pause
+        return
+    fi
+
+    package=$(printf '%s\n' "$packages" |
+        gum filter \
+            --placeholder "Search installed packages..." \
+            --indicator "➜ ") || return
+
+    [[ -z "$package" ]] && return
+
+    clear
+    header
+
+    style "PACKAGE DETAILS"
+
+    if ! pacman -Qi "$package"; then
+        error "Unable to retrieve package information."
+        pause
+        return
+    fi
+
+    echo
+
+    option=$(gum choose \
+        "Remove package only" \
+        "Remove package and unused dependencies" \
+        "Cancel") || return
+
+    case "$option" in
+        "Remove package only")
+            if gum confirm "Are you sure you want to remove $package?"; then
+                if run_privileged pacman -R -- "$package"; then
+                    message "Successfully removed $package"
+                else
+                    error "Failed to remove $package"
+                fi
+            fi
+            ;;
+
+        "Remove package and unused dependencies")
+            if gum confirm "Remove $package and unused dependencies?"; then
+                if run_privileged pacman -Rns -- "$package"; then
+                    message "Successfully removed $package"
+                else
+                    error "Failed to remove $package"
+                fi
+            fi
+            ;;
+
+        "Cancel")
+            return
+            ;;
+    esac
+
+    pause
+}
+
+# SEARCH
+search_package() {
+    header
+
+    style "󰍉  SEARCH PACKAGES"
+
+    local query
+
+    query=$(gum input \
+        --placeholder "Search package name..." \
+        --prompt "Search > ")
+
+    [[ -z "$query" ]] && return
+
+    echo
+
+    pacman -Ss -- "$query"
+
+    pause
+}
+
+# INSTALLED
+installed_packages() {
+    header
+
+    style "󰋼  INSTALLED PACKAGES"
+
+    local package
+
+    package=$(select_package \
+        "Filter installed packages..." \
+        "$(pacman -Qq | sort)") || return
+
+    [[ -z "$package" ]] && return
+
+    echo
+    pacman -Qi "$package"
+
+    pause
+}
+
+# PACKAGE INFORMATION
+package_information() {
+    header
+
+    style "󰋼  PACKAGE INFORMATION"
+
+    local package
+
+    package=$(gum input \
+        --placeholder "Enter package name..." \
+        --prompt "Package > ")
+
+    [[ -z "$package" ]] && return
+
+    echo
+
+    if pacman -Q "$package" >/dev/null 2>&1; then
+        pacman -Qi "$package"
+    else
+        pacman -Si "$package"
+    fi
+
+    pause
+}
+
+# UPDATE
+update_system() {
+    header
+
+    style "󰚰  SYSTEM UPDATE"
+
+    info "This will upgrade your Arch Linux system."
+
+    if ! gum confirm "Continue with system update?"; then
+        return
+    fi
+
+    sudo -v || {
+        error "Authentication failed."
+        pause
+        return
+    }
+
+    if command -v paru >/dev/null 2>&1; then
+        paru -Syu
+    elif command -v yay >/dev/null 2>&1; then
+        yay -Syu
+    else
+        sudo pacman -Syu
+    fi
+
+    pause
+}
+
+# MAIN MENU
+main() {
+    while true; do
+        header
+
+        local choice
+
+        choice=$(gum choose \
+            --header "Select an operation" \
+            --cursor "➜ " \
+            --cursor.foreground "$CYAN" \
+            --selected.foreground "$GREEN" \
+            --height 12 \
+            "󰐉  Install packages" \
+            "󰆴  Remove packages" \
+            "󰍉  Search packages" \
+            "󰋼  Installed packages" \
+            "󰋼  Package information" \
+            "󰚰  Update system" \
+            "󰿅  Exit") || break
+
+        case "$choice" in
+            *"Install packages"*)
+                install_package
+                ;;
+            *"Remove packages"*)
+                uninstall_package
+                ;;
+            *"Search packages"*)
+                search_package
+                ;;
+            *"Installed packages"*)
+                installed_packages
+                ;;
+            *"Package information"*)
+                package_information
+                ;;
+            *"Update system"*)
+                update_system
+                ;;
+            *"Exit"*)
+                break
+                ;;
+        esac
+    done
+
+    clear
+    message "󰗼  Thanks for using Arch Manager!"
+}
+
+main

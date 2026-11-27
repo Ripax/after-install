@@ -1,0 +1,1 @@
+write a shell script to create web application from user input only name and link will be provided you need to check the relevant  icon  for that app it should find by application launcher. in linux

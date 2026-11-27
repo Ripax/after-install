@@ -1,0 +1,76 @@
+#!/bin/bash
+DEFAULT_BACKUP_PATH="/timeshift/snapshots"
+
+usage() {
+    echo "Usage:"
+    echo "  $0 --backup                # Auto backup (default path)"
+    echo "  $0 --backup -p /path       # Backup to manual path"
+    echo "  $0 --restore               # Auto restore (latest backup from default path)"
+    echo "  $0 --restore -p /path      # Restore from manual path"
+    exit 1
+}
+
+# Check dependencies
+if ! command -v timeshift >/dev/null 2>&1; then
+    echo "❌ Timeshift not installed. Please install it first."
+    exit 1
+fi
+
+ACTION=""
+CUSTOM_PATH=""
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --backup)
+            ACTION="backup"
+            ;;
+        --restore)
+            ACTION="restore"
+            ;;
+        -p|--path)
+            shift
+            CUSTOM_PATH="$1"
+            ;;
+        *)
+            usage
+            ;;
+    esac
+    shift
+done
+
+if [[ -z "$ACTION" ]]; then
+    usage
+fi
+
+# Set path (manual or default)
+if [[ -n "$CUSTOM_PATH" ]]; then
+    BACKUP_PATH="$CUSTOM_PATH"
+else
+    BACKUP_PATH="$DEFAULT_BACKUP_PATH"
+fi
+
+# Perform backup
+if [[ "$ACTION" == "backup" ]]; then
+    echo "📦 Starting backup..."
+    if [[ -n "$CUSTOM_PATH" ]]; then
+        echo "➡ Using custom path: $BACKUP_PATH"
+        sudo timeshift --create --comments "Manual backup to $BACKUP_PATH" --snapshot-device "$BACKUP_PATH"
+    else
+        echo "➡ Using default path: $BACKUP_PATH"
+        sudo timeshift --create --comments "Auto backup"
+    fi
+    echo "✅ Backup completed."
+
+# Perform restore
+elif [[ "$ACTION" == "restore" ]]; then
+    echo "♻️ Starting restore..."
+    if [[ -n "$CUSTOM_PATH" ]]; then
+        echo "➡ Restoring from custom path: $BACKUP_PATH"
+        sudo timeshift --restore --snapshot-device "$BACKUP_PATH"
+    else
+        echo "➡ Restoring latest snapshot from default path: $BACKUP_PATH"
+        sudo timeshift --restore
+    fi
+    echo "✅ Restore completed."
+fi

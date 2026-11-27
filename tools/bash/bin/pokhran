@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+
+set -u
+
+MOUNT_POINT="/jobs/pokhran"
+SERVER="//10.0.0.103/pokhran"
+CREDENTIALS="/etc/samba/pokhran.credentials"
+SUDO=()
+
+if (( EUID != 0 )); then
+    if ! command -v sudo >/dev/null 2>&1; then
+        echo "Error: sudo is required to create and mount $MOUNT_POINT." >&2
+        exit 1
+    fi
+    SUDO=(sudo)
+fi
+
+for command in mount mountpoint; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        echo "Error: '$command' is not installed." >&2
+        exit 1
+    fi
+done
+
+if [[ ! -r "$CREDENTIALS" ]] && (( EUID == 0 )); then
+    echo "Error: credentials file is not readable: $CREDENTIALS" >&2
+    exit 1
+fi
+
+# Creating a root-level mount point requires elevated privileges.
+if [[ ! -d "$MOUNT_POINT" ]]; then
+    echo "Mount point does not exist. Creating: $MOUNT_POINT"
+    if ! "${SUDO[@]}" mkdir -p "$MOUNT_POINT"; then
+        echo "Failed to create $MOUNT_POINT" >&2
+        exit 1
+    fi
+fi
+
+if mountpoint -q "$MOUNT_POINT"; then
+    echo "Already mounted: $MOUNT_POINT"
+    exit 0
+fi
+
+echo "Mounting $SERVER to $MOUNT_POINT..."
+
+if "${SUDO[@]}" mount -t cifs "$SERVER" "$MOUNT_POINT" \
+    -o "credentials=$CREDENTIALS"; then
+    echo "Mounted successfully at $MOUNT_POINT"
+else
+    echo "Failed to mount $SERVER. Check the credentials, CIFS support, and server availability." >&2
+    exit 1
+fi
+

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+
+WALLPAPER_DIR="$HOME/Pictures/wallpaper"
+
+# Start awww-daemon if it is not already running
+if ! pgrep -x "awww-daemon" >/dev/null; then
+    awww-daemon &
+    sleep 1
+fi
+
+# Find a random wallpaper
+WALLPAPER=$(find "$WALLPAPER_DIR" -type f \
+    \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \) \
+    | shuf -n 1)
+
+# Check if a wallpaper was found
+if [[ -z "$WALLPAPER" ]]; then
+    echo "No wallpaper images found in: $WALLPAPER_DIR"
+    exit 1
+fi
+
+# Set wallpaper with transition
+awww img "$WALLPAPER" \
+    --transition-type random \
+    --transition-duration 5 \
+    --transition-fps 60 \
+    --transition-pos 0.5,0.5
+
+echo "Wallpaper changed to:"
+echo "$WALLPAPER"

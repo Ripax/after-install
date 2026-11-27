@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+GAME_DIR="/games/summertimesaga"
+GAME_NAME="Summertime Saga"
+GAME_ICON=$'\uf11b'
+
+# Check dependencies
+if ! command -v gum >/dev/null 2>&1; then
+    echo "Error: gum is not installed."
+    exit 1
+fi
+
+# Check game directory
+if [[ ! -d "$GAME_DIR" ]]; then
+    echo "Error: Game directory not found: $GAME_DIR"
+    exit 1
+fi
+
+# Detect available versions
+mapfile -t VERSIONS < <(
+    find "$GAME_DIR" -mindepth 1 -maxdepth 1 \
+        -type d -printf '%f\n' | sort -V
+)
+
+if [[ ${#VERSIONS[@]} -eq 0 ]]; then
+    echo "No game versions found."
+    exit 1
+fi
+
+# Header
+clear
+
+gum style \
+    --border-foreground "#7aa2f7" \
+    --align center \
+    --width 90 \
+    --padding "1 2" \
+    "$(gum style --foreground "#7aa2f7" --bold "${GAME_ICON}  Summertime Saga")
+$(gum style --foreground "#565f89" "GAME VERSION SELECTOR")"
+
+echo
+
+# Select version
+VERSION=$(printf '%s\n' "${VERSIONS[@]}" |
+    gum choose \
+        --header "Select a version to play" \
+        --cursor "➜ " \
+        --selected.foreground "#9ece6a" \
+        --cursor.foreground "#7aa2f7") || exit 0
+
+[[ -z "$VERSION" ]] && exit 0
+
+# Game executable
+GAME_SCRIPT="$GAME_DIR/$VERSION/summertimesaga.sh"
+
+if [[ ! -f "$GAME_SCRIPT" ]]; then
+    echo
+    gum style --foreground "#f7768e" \
+        "Game launcher not found: $GAME_SCRIPT"
+    exit 1
+fi
+
+if [[ ! -x "$GAME_SCRIPT" ]]; then
+    chmod +x "$GAME_SCRIPT" || {
+        echo "Unable to make game launcher executable."
+        exit 1
+    }
+fi
+
+# Launch
+clear
+
+gum style \
+    --foreground "#9ece6a" \
+    --bold \
+    "Launching $GAME_NAME - Version $VERSION"
+
+echo
+
+cd "$GAME_DIR/$VERSION"
+exec ./summertimesaga.sh
