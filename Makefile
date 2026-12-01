@@ -62,10 +62,24 @@ install_files:
 	ensure_directory "$(HOME_DIR)/tools/bin"; \
 	ensure_directory "$(HOME_DIR)/tools/ohmyposh/themes"; \
 	ensure_directory "$(HOME_DIR)/software"; \
+	ensure_directory "$(HOME_DIR)/.config"; \
+	ensure_directory "$(HOME_DIR)/MyWorks/python"; \
+	install_tree "$(REPO_DIR)/.config" "$(HOME_DIR)/.config"; \
 	install_tree "$(REPO_DIR)/tools/bash" "$(HOME_DIR)/MyWorks/bash"; \
+	if [[ -d "$(REPO_DIR)/MyWorks/bash" ]]; then install_tree "$(REPO_DIR)/MyWorks/bash" "$(HOME_DIR)/MyWorks/bash"; fi; \
+	if [[ -d "$(REPO_DIR)/tools/python" ]]; then \
+		install_tree "$(REPO_DIR)/tools/python" "$(HOME_DIR)/MyWorks/python"; \
+	fi; \
+	if [[ -d "$(REPO_DIR)/MyWorks/python" ]]; then \
+		install_tree "$(REPO_DIR)/MyWorks/python" "$(HOME_DIR)/MyWorks/python"; \
+	fi; \
 	install_file "$(REPO_DIR)/tools/ohmyposh/oh-my-posh" "$(HOME_DIR)/tools/bin/oh-my-posh"; \
 	install_file "$(REPO_DIR)/tools/ohmyposh/themes/htmldigger.json" "$(HOME_DIR)/tools/ohmyposh/themes/htmldigger.json"; \
-	install_file "$(REPO_DIR)/.bashrc" "$(HOME_DIR)/.bashrc"
+	install_file "$(REPO_DIR)/.bashrc" "$(HOME_DIR)/.bashrc"; \
+	install_file "$(REPO_DIR)/.bash_profile" "$(HOME_DIR)/.bash_profile"; \
+	install_file "$(REPO_DIR)/.bash_logout" "$(HOME_DIR)/.bash_logout"; \
+	install_file "$(REPO_DIR)/.gtkrc-2.0" "$(HOME_DIR)/.gtkrc-2.0"; \
+	install_file "$(REPO_DIR)/.gitconfig" "$(HOME_DIR)/.gitconfig"
 
 # Package installation is intentionally opt-in; `make` only deploys files.
 dry-run:
@@ -85,7 +99,7 @@ install_dependencies:
 	done
 
 help:
-	@echo "make                 Install .bashrc, Bash tools, and Oh My Posh files"
+	@echo "make                 Install Bash, desktop dotfiles, and Oh My Posh files"
 	@echo "make install         Same as make"
 	@echo "make dry-run         Preview directory, backup, and file install actions"
 	@echo "make DRY_RUN=1      Same preview mode for any supported target"

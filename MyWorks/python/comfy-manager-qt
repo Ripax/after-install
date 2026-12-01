@@ -1,0 +1,528 @@
+#!/usr/bin/python
+
+import os
+import shlex
+import tempfile
+from pathlib import Path
+
+import yaml
+from PyQt6.QtCore import QProcess, QTimer, QUrl, Qt
+from PyQt6.QtGui import QDesktopServices, QFont
+from PyQt6.QtWidgets import (
+    QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
+    QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox,
+    QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+
+COMFY_DIR = Path('/software/comfy/comfyUI/ComfyUI')
+COMFY_PYTHON = COMFY_DIR / '.venv/bin/python'
+MANAGER = Path(__file__).resolve().parents[1] / 'bash/bin/comfy-manager'
+CONFIG_DIR = Path.home() / '.config/comfyui-manager'
+FLAGS_FILE = CONFIG_DIR / 'flags'
+LOG_FILE = CONFIG_DIR / 'comfyui.log'
+PATHS_FILE = CONFIG_DIR / 'model-paths.yaml'
+CATEGORIES = [
+    'checkpoints', 'loras', 'vae', 'text_encoders', 'diffusion_models',
+    'clip', 'clip_vision', 'controlnet', 'embeddings', 'upscale_models',
+    'configs', 'diffusers', 'gligen', 'hypernetworks', 'latent_upscale_models',
+    'model_patches', 'style_models', 'vae_approx', 'audio_encoders',
+    'background_removal', 'detection', 'frame_interpolation',
+    'geometry_estimation', 'optical_flow', 'photomaker',
+]
+
+
+class ManagerWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('ComfyUI Manager')
+        self.resize(1100, 760)
+        self.processes = set()
+        self.log_offset = 0
+        self.log_identity = None
+        self.status_process = QProcess(self)
+        self.status_process.finished.connect(self.status_finished)
+        self.setStyleSheet('''
+            QMainWindow, QWidget { background: #f3f5f4; color: #202b2a; font-size: 13px; }
+            QLabel#title { font-size: 22px; font-weight: 700; }
+            QLabel#muted { color: #63716e; }
+            QLabel#status { color: #176653; font-weight: 700; }
+            QPushButton { background: #ffffff; border: 1px solid #c8d2cf; border-radius: 4px; padding: 7px 12px; }
+            QPushButton:hover { background: #e4efeb; border-color: #8eaca2; }
+            QPushButton#primary { background: #176653; color: white; border-color: #176653; }
+            QPushButton#primary:hover { background: #237b64; }
+            QLineEdit, QComboBox, QListWidget, QTableWidget, QPlainTextEdit { background: white; border: 1px solid #c8d2cf; border-radius: 4px; padding: 5px; selection-background-color: #b6d8cb; selection-color: #152723; }
+            QTabWidget::pane { border: 1px solid #c8d2cf; background: #f3f5f4; }
+            QTabBar::tab { background: #e2e8e5; padding: 9px 16px; margin-right: 2px; }
+            QTabBar::tab:selected { background: white; border-bottom: 2px solid #176653; }
+            QHeaderView::section { background: #e7ecea; border: 0; padding: 7px; font-weight: 600; }
+        ''')
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(14)
+        heading = QHBoxLayout()
+        titles = QVBoxLayout()
+        title = QLabel('ComfyUI Manager')
+        title.setObjectName('title')
+        subtitle = QLabel(str(COMFY_DIR))
+        subtitle.setObjectName('muted')
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        heading.addLayout(titles)
+        heading.addStretch()
+        self.server_status = QLabel('Checking server...')
+        self.server_status.setObjectName('status')
+        heading.addWidget(self.server_status)
+        root.addLayout(heading)
+
+        controls = QHBoxLayout()
+        for label, command in [('Start', 'start'), ('Stop', 'stop'), ('Restart', 'restart')]:
+            button = QPushButton(label)
+            if command == 'start':
+                button.setObjectName('primary')
+            button.clicked.connect(lambda checked=False, action=command: self.server_action(action))
+            controls.addWidget(button)
+        open_button = QPushButton('Open ComfyUI')
+        open_button.clicked.connect(self.open_web)
+        controls.addWidget(open_button)
+        controls.addStretch()
+        root.addLayout(controls)
+
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
+        self.create_log_tab()
+        self.create_paths_tab()
+        self.create_inventory_tab()
+        self.create_flags_tab()
+        self.create_packages_tab()
+        self.statusBar().showMessage('Ready')
+        self.load_paths()
+        self.refresh_flags()
+        self.refresh_inventory()
+        self.refresh_status()
+        self.refresh_log()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(2000)
+
+    def button(self, text, callback):
+        button = QPushButton(text)
+        button.clicked.connect(callback)
+        return button
+
+    def create_log_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        header = QHBoxLayout()
+        header.addWidget(QLabel('Server log'))
+        header.addStretch()
+        header.addWidget(self.button('Reload', self.reload_log))
+        layout.addLayout(header)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFont(QFont('monospace', 10))
+        layout.addWidget(self.log)
+        self.tabs.addTab(page, 'Live log')
+
+    def create_paths_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        info = QLabel('Additional model directories')
+        layout.addWidget(info)
+        self.paths = QTableWidget(0, 2)
+        self.paths.setHorizontalHeaderLabels(['Category', 'Directory'])
+        self.paths.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.paths.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.paths.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.paths.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.paths)
+        root_controls = QHBoxLayout()
+        self.model_root_input = QLineEdit()
+        self.model_root_input.setPlaceholderText('Paste a models root directory')
+        root_controls.addWidget(self.model_root_input, 1)
+        root_controls.addWidget(self.button('Browse', self.browse_model_root))
+        root_controls.addWidget(self.button('Add model root', self.add_model_root))
+        layout.addLayout(root_controls)
+        controls = QHBoxLayout()
+        controls.addWidget(self.button('Add directory', self.add_path))
+        controls.addWidget(self.button('Remove selected', self.remove_path))
+        controls.addStretch()
+        controls.addWidget(self.button('Save paths', self.save_paths))
+        layout.addLayout(controls)
+        notice = QLabel('Changes apply after restarting ComfyUI. Existing ComfyUI configuration is not modified.')
+        notice.setObjectName('muted')
+        layout.addWidget(notice)
+        self.tabs.addTab(page, 'Model paths')
+
+    def create_inventory_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel('Models and custom nodes'))
+        controls.addStretch()
+        controls.addWidget(self.button('Refresh', self.refresh_inventory))
+        layout.addLayout(controls)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.models = QTableWidget(0, 3)
+        self.models.setHorizontalHeaderLabels(['Category', 'Model', 'Directory'])
+        self.models.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.models.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.nodes = QListWidget()
+        splitter.addWidget(self.models)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.addWidget(QLabel('Custom nodes'))
+        right_layout.addWidget(self.nodes)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        layout.addWidget(splitter)
+        self.tabs.addTab(page, 'Inventory')
+
+    def create_flags_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel('Startup flags'))
+        self.flags = QListWidget()
+        layout.addWidget(self.flags)
+        row = QHBoxLayout()
+        self.flag_input = QLineEdit()
+        self.flag_input.setPlaceholderText('--listen 127.0.0.1')
+        row.addWidget(self.flag_input, 1)
+        row.addWidget(self.button('Add flag', self.add_flag))
+        row.addWidget(self.button('Remove selected', self.remove_flag))
+        row.addWidget(self.button('Refresh', self.refresh_flags))
+        layout.addLayout(row)
+        self.tabs.addTab(page, 'Startup flags')
+
+    def create_packages_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+        self.package_input = QLineEdit()
+        self.package_input.setPlaceholderText('package-name or package==version')
+        form.addRow('Python package', self.package_input)
+        layout.addLayout(form)
+        row = QHBoxLayout()
+        row.addWidget(self.button('Install', self.install_package))
+        row.addWidget(self.button('Uninstall', self.uninstall_package))
+        row.addWidget(self.button('List installed', self.list_packages))
+        row.addStretch()
+        layout.addLayout(row)
+        self.package_output = QPlainTextEdit()
+        self.package_output.setReadOnly(True)
+        self.package_output.setFont(QFont('monospace', 10))
+        layout.addWidget(self.package_output)
+        self.tabs.addTab(page, 'Python packages')
+
+    def run_process(self, program, arguments, finished=None, output=None):
+        process = QProcess(self)
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.processes.add(process)
+        if output is not None:
+            process.readyReadStandardOutput.connect(
+                lambda: output.insertPlainText(bytes(process.readAllStandardOutput()).decode('utf-8', 'replace'))
+            )
+
+        def done(code, exit_status):
+            text = bytes(process.readAllStandardOutput()).decode('utf-8', 'replace')
+            if output is not None and text:
+                output.insertPlainText(text)
+            if code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
+                self.statusBar().showMessage(f'Command failed (exit {code}): {text.strip()}', 10000)
+            if finished:
+                finished(code, text)
+            self.processes.discard(process)
+            process.deleteLater()
+
+        def failed(error):
+            if error == QProcess.ProcessError.FailedToStart:
+                self.statusBar().showMessage(f'Unable to start {program}: {process.errorString()}', 10000)
+                self.processes.discard(process)
+                process.deleteLater()
+
+        process.finished.connect(done)
+        process.errorOccurred.connect(failed)
+        process.start(str(program), arguments)
+
+    def tick(self):
+        self.refresh_status()
+        self.refresh_log()
+
+    def refresh_status(self):
+        if self.status_process.state() == QProcess.ProcessState.NotRunning:
+            self.status_process.start(str(MANAGER), ['status'])
+
+    def status_finished(self, code, exit_status):
+        text = bytes(self.status_process.readAllStandardOutput()).decode('utf-8', 'replace').strip()
+        self.server_status.setText(text or 'Status unavailable')
+
+    def server_action(self, action):
+        if action in ('stop', 'restart') and QMessageBox.question(
+            self, 'Confirm server action', f'{action.capitalize()} the ComfyUI server?'
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.statusBar().showMessage(f'{action.capitalize()}ing server...')
+        def finished(code, text):
+            if code == 0:
+                self.statusBar().showMessage(text.strip(), 7000)
+            self.refresh_status()
+
+        self.run_process(MANAGER, [action], finished)
+        if action in ('start', 'restart'):
+            self.tabs.setCurrentIndex(0)
+
+    def open_web(self):
+        port = '8188'
+        for line in self.flag_lines():
+            words = line.split()
+            for index, word in enumerate(words):
+                if word.startswith('--port='):
+                    port = word.partition('=')[2]
+                elif word == '--port' and index + 1 < len(words):
+                    port = words[index + 1]
+        if not port.isdigit() or not 1 <= int(port) <= 65535:
+            QMessageBox.warning(self, 'Invalid port', 'Check the saved --port flag.')
+            return
+        QDesktopServices.openUrl(QUrl(f'http://127.0.0.1:{port}'))
+
+    def reload_log(self):
+        self.log.clear()
+        self.log_offset = 0
+        self.log_identity = None
+        self.refresh_log()
+
+    def refresh_log(self):
+        try:
+            info = LOG_FILE.stat()
+            identity = (info.st_dev, info.st_ino)
+            if identity != self.log_identity or info.st_size < self.log_offset:
+                self.log.clear()
+                self.log_offset = 0
+                self.log_identity = identity
+            with LOG_FILE.open('rb') as stream:
+                stream.seek(self.log_offset)
+                data = stream.read()
+                self.log_offset = stream.tell()
+            if data:
+                scrollbar = self.log.verticalScrollBar()
+                follow = scrollbar.value() >= scrollbar.maximum() - 2
+                self.log.moveCursor(self.log.textCursor().MoveOperation.End)
+                self.log.insertPlainText(data.decode('utf-8', 'replace'))
+                if follow:
+                    scrollbar.setValue(scrollbar.maximum())
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            self.statusBar().showMessage(f'Cannot read log: {error}', 10000)
+
+    def add_path_row(self, category, path):
+        row = self.paths.rowCount()
+        self.paths.insertRow(row)
+        self.paths.setItem(row, 0, QTableWidgetItem(category))
+        self.paths.setItem(row, 1, QTableWidgetItem(path))
+
+    def load_paths(self):
+        if not PATHS_FILE.exists():
+            return
+        try:
+            data = yaml.safe_load(PATHS_FILE.read_text(encoding='utf-8')) or {}
+            if not isinstance(data, dict):
+                raise ValueError('Invalid model path configuration')
+            mapping = data.get('comfy_manager', {})
+            if not isinstance(mapping, dict):
+                raise ValueError('Invalid model path configuration')
+            for category, paths in mapping.items():
+                if not isinstance(paths, str):
+                    raise ValueError(f'Invalid paths for {category}')
+                for path in paths.splitlines():
+                    if path:
+                        self.add_path_row(category, path)
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            QMessageBox.warning(self, 'Model paths', f'Could not load {PATHS_FILE}:\n{error}')
+
+    def add_path(self):
+        category, ok = QInputDialog.getItem(self, 'Model category', 'Category:', CATEGORIES, 0, False)
+        if not ok:
+            return
+        directory = QFileDialog.getExistingDirectory(self, 'Select model directory', str(Path.home()))
+        if directory:
+            self.add_path_row(category, directory)
+
+    def browse_model_root(self):
+        directory = QFileDialog.getExistingDirectory(self, 'Select models root directory', str(Path.home()))
+        if directory:
+            self.model_root_input.setText(directory)
+
+    def add_model_root(self):
+        directory = self.model_root_input.text().strip()
+        if not directory:
+            QMessageBox.warning(self, 'Model root', 'Enter or browse for a models root directory.')
+            return
+        try:
+            root = Path(os.path.abspath(os.path.expanduser(directory)))
+            if not root.is_dir():
+                raise NotADirectoryError(directory)
+            added = self.add_model_root_paths(root)
+        except OSError as error:
+            QMessageBox.warning(self, 'Model root', f'Cannot read {directory}:\n{error}')
+            return
+        if added:
+            self.statusBar().showMessage(f'Added {added} model categories. Save paths to apply them.', 10000)
+        else:
+            self.statusBar().showMessage('No new model category directories found.', 10000)
+
+    def add_model_root_paths(self, root):
+        legacy_categories = {'clip': 'text_encoders', 'unet': 'diffusion_models'}
+        existing = {
+            (self.paths.item(row, 0).text(), self.paths.item(row, 1).text())
+            for row in range(self.paths.rowCount())
+        }
+        added = 0
+        for directory in sorted(root.iterdir(), key=lambda path: path.name.casefold()):
+            if not directory.is_dir() or directory.name.startswith('.'):
+                continue
+            entry = (legacy_categories.get(directory.name, directory.name), str(directory))
+            if entry not in existing:
+                self.add_path_row(*entry)
+                existing.add(entry)
+                added += 1
+        return added
+
+    def remove_path(self):
+        rows = sorted({item.row() for item in self.paths.selectedItems()}, reverse=True)
+        for row in rows:
+            self.paths.removeRow(row)
+
+    def save_paths(self):
+        if any(character.isspace() for character in str(PATHS_FILE)):
+            QMessageBox.warning(self, 'Model paths', 'The manager configuration path cannot contain spaces because the current CLI splits startup flags on whitespace.')
+            return
+        mapping = {}
+        for row in range(self.paths.rowCount()):
+            category = self.paths.item(row, 0).text()
+            path = self.paths.item(row, 1).text()
+            mapping.setdefault(category, []).append(path)
+        data = {'comfy_manager': {category: '\n'.join(paths) for category, paths in mapping.items()}}
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=CONFIG_DIR, delete=False) as stream:
+                temporary = stream.name
+                yaml.safe_dump(data, stream, sort_keys=False, allow_unicode=True)
+            os.replace(temporary, PATHS_FILE)
+        except (OSError, yaml.YAMLError) as error:
+            QMessageBox.warning(self, 'Model paths', str(error))
+            return
+        flag = f'--extra-model-paths-config {PATHS_FILE}'
+        self.run_process(MANAGER, ['flag-add', flag], self.paths_saved)
+
+    def paths_saved(self, code, text):
+        self.refresh_flags()
+        self.refresh_inventory()
+        if code == 0:
+            self.statusBar().showMessage('Model paths saved. Restart ComfyUI to apply them.', 10000)
+        else:
+            QMessageBox.warning(self, 'Model paths', f'Paths were saved, but the startup flag could not be added:\n{text}')
+
+    def refresh_inventory(self):
+        self.models.setRowCount(0)
+        roots = []
+        model_dir = COMFY_DIR / 'models'
+        if model_dir.is_dir():
+            roots.extend((directory.name, directory) for directory in sorted(model_dir.iterdir()) if directory.is_dir())
+        for row in range(self.paths.rowCount()):
+            roots.append((self.paths.item(row, 0).text(), Path(self.paths.item(row, 1).text())))
+        seen = set()
+        for category, root in roots:
+            if not root.is_dir():
+                continue
+            try:
+                for path in sorted(root.rglob('*')):
+                    if not path.is_file() or path.name.startswith('.') or path.name.startswith('put_'):
+                        continue
+                    key = (category, str(path))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    row = self.models.rowCount()
+                    self.models.insertRow(row)
+                    for column, value in enumerate((category, path.name, str(path.parent))):
+                        self.models.setItem(row, column, QTableWidgetItem(value))
+            except OSError as error:
+                self.statusBar().showMessage(f'Cannot scan {root}: {error}', 10000)
+        self.nodes.clear()
+        node_dir = COMFY_DIR / 'custom_nodes'
+        if node_dir.is_dir():
+            for path in sorted(node_dir.iterdir()):
+                if path.name != '__pycache__' and not path.name.startswith('.'):
+                    self.nodes.addItem(path.name)
+
+    def flag_lines(self):
+        try:
+            return [line for line in FLAGS_FILE.read_text(encoding='utf-8').splitlines() if line.strip() and not line.lstrip().startswith('#')]
+        except FileNotFoundError:
+            return []
+
+    def refresh_flags(self):
+        self.flags.clear()
+        try:
+            self.flags.addItems(self.flag_lines())
+        except OSError as error:
+            self.statusBar().showMessage(f'Cannot read flags: {error}', 10000)
+
+    def add_flag(self):
+        value = self.flag_input.text().strip()
+        if not value:
+            return
+        self.run_process(MANAGER, ['flag-add', value], lambda code, text: self.refresh_flags())
+        self.flag_input.clear()
+
+    def remove_flag(self):
+        item = self.flags.currentItem()
+        if item:
+            self.run_process(MANAGER, ['flag-remove', item.text()], lambda code, text: self.refresh_flags())
+
+    def package_arguments(self):
+        try:
+            arguments = shlex.split(self.package_input.text())
+        except ValueError as error:
+            QMessageBox.warning(self, 'Python packages', str(error))
+            return []
+        if not arguments or any(argument.startswith('-') for argument in arguments):
+            QMessageBox.warning(self, 'Python packages', 'Enter one or more package names or version specifications.')
+            return []
+        return arguments
+
+    def package_process(self, arguments):
+        self.package_output.clear()
+        self.run_process(COMFY_PYTHON, ['-m', 'pip', *arguments], output=self.package_output)
+
+    def install_package(self):
+        packages = self.package_arguments()
+        if packages:
+            self.package_process(['install', *packages])
+
+    def uninstall_package(self):
+        packages = self.package_arguments()
+        if packages and QMessageBox.question(self, 'Remove packages', f"Uninstall {', '.join(packages)}?") == QMessageBox.StandardButton.Yes:
+            self.package_process(['uninstall', '-y', *packages])
+
+    def list_packages(self):
+        self.package_process(['list'])
+
+
+def main():
+    app = QApplication([])
+    app.setApplicationName('ComfyUI Manager')
+    window = ManagerWindow()
+    window.show()
+    return app.exec()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

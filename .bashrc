@@ -125,7 +125,7 @@ if ! shopt -oq posix; then
   fi
 fi
 ############################## banner ######################################
-source "$HOME/MyWorks/bash/banner"
+source "$HOME/MyWorks/bash/baner.sh"
 clear
 
 NOWDATE=$(date +"%m-%d-%Y")
@@ -146,22 +146,24 @@ HTbaner() {
 
 # HTbaner | lolcat
 
+PATH=$PATH:'/software/tools/bin'
 source "$HOME/MyWorks/bash/bin/color.sh"
 source "$HOME/MyWorks/bash/bin/alias"
 
 ####################### LOCAL Software folder ################################
 export MYWORK="${HOME}/MyWorks/"
-export THEMES="$HOME/tools/ohmyposh/themes"
-export SOFTWARE="$HOME/software"
+export THEMES="/software/tools/themes"
+export SOFTWARE="/software"
 
 ####################### LOCAL env added BY HTMLDigger ########################
 export PATH=$PATH:"$HOME/MyWorks/bash/bin"
 export PATH=$PATH:"$HOME/tools/bin"
 
 ####################### Oh-my-posh custom themes ########################
-eval "$(oh-my-posh init bash --config "$THEMES/htmldigger.json")"
+eval "$(oh-my-posh init bash --config $THEMES/material.omp.json)"
 
 
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
+export PATH="$PATH:$(go env GOPATH)/bin"

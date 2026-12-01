@@ -12,6 +12,8 @@ Item {
     property string weatherDesc: ""
     property bool weatherLoaded: false
     property bool weatherUnavailable: false
+    readonly property url weatherScriptUrl: Qt.resolvedUrl("../../../services/weather-report.py")
+    readonly property string weatherScript: decodeURIComponent(String(weatherScriptUrl).replace(/^file:\/\//, ""))
     readonly property color contentColor: root.widgetContentColor("G8", root.ink)
 
     // honor the global imperial toggle in the widget tooltip too (the panel already converts);
@@ -41,7 +43,7 @@ Item {
     Process {
         id: weatherProc
         running: false
-        command: ["curl", "-fs", "--max-time", "3", "https://wttr.in?format=j1"]
+        command: ["python3", rootMod.weatherScript]
         stdout: StdioCollector {
             waitForEnd: true
             onStreamFinished: {

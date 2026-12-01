@@ -1,0 +1,66 @@
+QWidget {
+    background-color: #585875;
+    color: #ffffff;
+}
+
+QLabel {
+    color: #ffffff;
+}
+
+QFrame {
+    border: 1px solid #2e2e2e00;
+    border-radius: 6px;
+    background-color: #2c2c2c00;
+}
+
+QFrame#footer {
+    border: 1px solid #2e2e2e00;
+    border-radius: 3px;
+    background-color: #2c2c2c00;
+}
+
+QComboBox {
+    background-color: #333;
+    border: 1px solid #555;
+    color: #ffffff;
+    padding: 4px;
+    border-radius: 4px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #2c2c2c;
+    border: 1px solid #555;
+    selection-background-color: #444;
+    color: #ffffff;
+}
+
+QPushButton {
+    color: #ffffff;
+    border: 1px solid #555;
+    border-radius: 6px;
+    background-color: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                      stop: 0 #3a3a3a, stop: 1 #292929);
+}
+
+QPushButton:pressed {
+    background-color: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                      stop: 0 #292929, stop: 1 #3a3a3a);
+}
+
+QLabel#otp {
+    font-size: 53px;
+    color: #ffcc00;
+}
+
+QLabel#time_check {
+    font-size: 10px;
+    color: rgb(34, 34, 34);
+    border: none;
+    background-color: none;
+}
+
+QLabel#label_creadit {
+    font-size: 10px;
+    color: rgb(34, 34, 34);
+    border: none;
+    background-color: none;}

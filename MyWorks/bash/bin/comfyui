@@ -1,0 +1,12 @@
+#!/bin/bash
+
+echo -ne "\033]0;ComfyUi\007"
+
+COMFY_DIR="/software/comfy/comfyUI/ComfyUI"
+COMFY_PYTHON="$COMFY_DIR/.venv/bin/python"
+
+cd "$COMFY_DIR" || { echo "Failed to enter ComfyUI directory"; exit 1; }
+
+"$COMFY_PYTHON" main.py || { echo "Failed to run ComfyUI"; exit 1; }
+
+echo "ComfyUI is now running..."

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Script Launcher
+Exec=/path/to/script_launcher.run
+Icon=/usr/share/icons/comfyui/comfyui-color.svg
+Terminal=true
+Categories=Utility;

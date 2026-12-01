@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+# ==========================================================
+# Debian to Arch Linux Package Installer
+# Version: 2.0.0
+# Requires: pacman, debtap, bash, sudo
+# ==========================================================
+
+VERSION="2.0.0"
+
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+QUIET=false
+AUTO_YES=false
+UPDATE_DB=true
+KEEP_PACKAGE=false
+OUTPUT_DIR=""
+DEB_FILE=""
+
+WORK_DIR=""
+TEMP_DIR=false
+
+# ----------------------------------------------------------
+# Logging
+# ----------------------------------------------------------
+
+info() {
+    [[ "$QUIET" == true ]] && return 0
+    echo -e "${GREEN}[INFO]${NC} $*"
+}
+
+warn() {
+    echo -e "${YELLOW}[WARN]${NC} $*" >&2
+}
+
+error() {
+    echo -e "${RED}[ERROR]${NC} $*" >&2
+    exit 1
+}
+
+success() {
+    echo -e "${GREEN}[SUCCESS]${NC} $*"
+}
+
+# ----------------------------------------------------------
+# Help
+# ----------------------------------------------------------
+
+show_help() {
+    cat <<EOF
+
+DebInstall v${VERSION}
+Convert and install Debian packages on Arch Linux.
+
+USAGE:
+    debinstall [OPTIONS] <package.deb>
+
+OPTIONS:
+    -h, --help          Show this help message
+    -v, --version       Show version information
+    -y, --yes           Automatically confirm installation
+    -u, --update        Update Debtap database
+    --no-update         Skip Debtap database update
+    -o, --output DIR    Save converted package in DIR
+    -k, --keep          Keep generated package after installation
+    -q, --quiet         Reduce script output
+    --list-locales      List available UTF-8 locales
+
+EXAMPLES:
+
+    # Basic installation
+    debinstall package.deb
+
+    # Install without confirmation
+    debinstall -y package.deb
+
+    # Convert and keep generated package
+    debinstall -k package.deb
+
+    # Save converted package in Downloads
+    debinstall -o ~/Downloads package.deb
+
+    # Skip Debtap database update
+    debinstall --no-update package.deb
+
+    # Update database and install
+    debinstall --update package.deb
+
+    # Quiet installation
+    debinstall -q -y package.deb
+
+    # Show available UTF-8 locales
+    debinstall --list-locales
+
+NOTES:
+    - Requires Debtap to be installed.
+    - Conversion does not guarantee Debian dependency compatibility.
+    - Installation is performed using pacman.
+    - Review converted package dependencies before installing.
+
+EOF
+}
+
+# ----------------------------------------------------------
+# Version
+# ----------------------------------------------------------
+
+show_version() {
+    echo "DebInstall v${VERSION}"
+}
+
+# ----------------------------------------------------------
+# Cleanup
+# ----------------------------------------------------------
+
+cleanup() {
+    if [[ "$TEMP_DIR" == true && -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
+        rm -rf -- "$WORK_DIR"
+    fi
+}
+
+trap cleanup EXIT
+
+# ----------------------------------------------------------
+# Argument parsing
+# ----------------------------------------------------------
+
+usage_error() {
+    echo -e "${RED}[ERROR]${NC} $*" >&2
+    echo "Run 'debinstall --help' for usage."
+    exit 2
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+
+        -v|--version)
+            show_version
+            exit 0
+            ;;
+
+        -y|--yes)
+            AUTO_YES=true
+            ;;
+
+        -u|--update)
+            UPDATE_DB=true
+            ;;
+
+        --no-update)
+            UPDATE_DB=false
+            ;;
+
+        -k|--keep)
+            KEEP_PACKAGE=true
+            ;;
+
+        -q|--quiet)
+            QUIET=true
+            ;;
+
+        --list-locales)
+            locale -a | grep -i 'utf8' || true
+            exit 0
+            ;;
+
+        -o|--output)
+            [[ $# -ge 2 ]] || usage_error "Missing output directory."
+            OUTPUT_DIR="$2"
+            shift
+            ;;
+
+        --output=*)
+            OUTPUT_DIR="${1#*=}"
+            ;;
+
+        --)
+            shift
+            break
+            ;;
+
+        -*)
+            usage_error "Unknown option: $1"
+            ;;
+
+        *)
+            [[ -z "$DEB_FILE" ]] ||
+                usage_error "Only one .deb package can be processed at a time."
+            DEB_FILE="$1"
+            ;;
+    esac
+
+    shift
+done
+
+if [[ -z "$DEB_FILE" && $# -gt 0 ]]; then
+    DEB_FILE="$1"
+    shift
+fi
+
+[[ $# -eq 0 ]] || usage_error "Unexpected extra arguments."
+[[ -n "$DEB_FILE" ]] || usage_error "No Debian package specified."
+
+# ----------------------------------------------------------
+# Validate package
+# ----------------------------------------------------------
+
+command -v realpath >/dev/null 2>&1 ||
+    error "realpath is required."
+
+DEB_FILE="$(realpath -e -- "$DEB_FILE")"
+
+[[ -f "$DEB_FILE" ]] || error "Package not found."
+[[ "$DEB_FILE" == *.deb ]] || error "Input must be a .deb file."
+
+# ----------------------------------------------------------
+# Check dependencies
+# ----------------------------------------------------------
+
+for cmd in sudo pacman debtap locale locale-gen; do
+    command -v "$cmd" >/dev/null 2>&1 ||
+        error "Required command missing: $cmd"
+done
+
+# ----------------------------------------------------------
+# UTF-8 locale management
+# ----------------------------------------------------------
+
+normalize_locale() {
+    printf '%s' "$1" |
+        tr '[:upper:]' '[:lower:]' |
+        tr -d '._-'
+}
+
+find_utf8_locale() {
+    local wanted actual
+
+    for wanted in "$@"; do
+        while IFS= read -r actual; do
+            [[ -n "$actual" ]] || continue
+
+            if [[ "$(normalize_locale "$actual")" == \
+                  "$(normalize_locale "$wanted")" ]]; then
+                printf '%s' "$actual"
+                return 0
+            fi
+        done < <(locale -a 2>/dev/null)
+    done
+
+    return 1
+}
+
+configure_locale() {
+    info "Checking UTF-8 locale..."
+
+    local locale_name
+    locale_name="$(find_utf8_locale en_IN.UTF-8 en_US.UTF-8 || true)"
+
+    if [[ -z "$locale_name" ]]; then
+        info "Generating UTF-8 locale..."
+
+        local target="en_IN.UTF-8"
+
+        if ! grep -Eiq '^[[:space:]]*#?[[:space:]]*en_IN[.]UTF-8[[:space:]]+UTF-8' /etc/locale.gen; then
+            target="en_US.UTF-8"
+
+            grep -Eiq '^[[:space:]]*#?[[:space:]]*en_US[.]UTF-8[[:space:]]+UTF-8' /etc/locale.gen ||
+                error "No supported UTF-8 locale found in /etc/locale.gen."
+        fi
+
+        sudo sed -i -E \
+            "s/^[[:space:]]*#[[:space:]]*(${target//./\\.}[[:space:]]+UTF-8)/\\1/I" \
+            /etc/locale.gen
+
+        sudo locale-gen ||
+            error "Locale generation failed."
+
+        locale_name="$(find_utf8_locale en_IN.UTF-8 en_US.UTF-8 || true)"
+
+        [[ -n "$locale_name" ]] ||
+            error "Unable to generate a UTF-8 locale."
+    fi
+
+    export LANG="$locale_name"
+    export LC_ALL="$locale_name"
+
+    info "Using locale: $locale_name"
+}
+
+configure_locale
+
+# ----------------------------------------------------------
+# Output directory
+# ----------------------------------------------------------
+
+if [[ -n "$OUTPUT_DIR" ]]; then
+    mkdir -p -- "$OUTPUT_DIR"
+    OUTPUT_DIR="$(realpath -e -- "$OUTPUT_DIR")"
+    WORK_DIR="$OUTPUT_DIR"
+else
+    WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/debinstall.XXXXXX")"
+    TEMP_DIR=true
+fi
+
+# ----------------------------------------------------------
+# Update Debtap database
+# ----------------------------------------------------------
+
+if [[ "$UPDATE_DB" == true ]]; then
+    info "Updating Debtap database..."
+
+    sudo env LANG="$LANG" LC_ALL="$LC_ALL" debtap -u ||
+        error "Debtap database update failed."
+else
+    info "Skipping Debtap database update."
+fi
+
+# ----------------------------------------------------------
+# Convert Debian package
+# ----------------------------------------------------------
+
+info "Converting: $(basename "$DEB_FILE")"
+
+debtap -o "$WORK_DIR" "$DEB_FILE" ||
+    error "Debtap conversion failed."
+
+# ----------------------------------------------------------
+# Locate generated Arch package
+# ----------------------------------------------------------
+
+mapfile -t PACKAGES < <(
+    find "$WORK_DIR" -maxdepth 1 -type f 
+        -name '*.pkg.tar.zst' -print
+)
+
+if [[ ${#PACKAGES[@]} -ne 1 ]]; then
+    error "Expected one generated package, found ${#PACKAGES[@]}."
+fi
+
+ARCH_PACKAGE="${PACKAGES[0]}"
+
+success "Package converted successfully."
+info "Generated: $ARCH_PACKAGE"
+
+# ----------------------------------------------------------
+# Installation confirmation
+# ----------------------------------------------------------
+
+echo
+echo -e "${CYAN}Package ready for installation:${NC}"
+echo "$ARCH_PACKAGE"
+echo
+
+if [[ "$AUTO_YES" != true ]]; then
+    read -r -p "Install using pacman? [Y/n] " answer
+
+    if [[ "$answer" =~ ^[Nn]$ ]]; then
+        warn "Installation cancelled."
+        echo "Converted package: $ARCH_PACKAGE"
+
+        TEMP_DIR=false
+        exit 0
+    fi
+fi
+
+# ----------------------------------------------------------
+# Install Arch package
+# ----------------------------------------------------------
+
+info "Running pacman..."
+
+sudo pacman -U "$ARCH_PACKAGE" ||
+    error "Pacman installation failed."
+
+success "Installation completed successfully!"
+
+# ----------------------------------------------------------
+# Final cleanup
+# ----------------------------------------------------------
+
+if [[ "$KEEP_PACKAGE" == true || -n "$OUTPUT_DIR" ]]; then
+    TEMP_DIR=false
+    info "Generated package retained: $ARCH_PACKAGE"
+else
+    info "Cleaning temporary files..."
+fi
+
+echo
+success "DebInstall finished."

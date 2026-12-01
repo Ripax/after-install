@@ -27,6 +27,8 @@ PanelWindow {
     property string wind: ""
     property var    forecastDays: []
     property bool   refreshing: false
+    readonly property url weatherScriptUrl: Qt.resolvedUrl("../../../services/weather-report.py")
+    readonly property string weatherScript: decodeURIComponent(String(weatherScriptUrl).replace(/^file:\/\//, ""))
 
     function refresh() {
         if (wxData.running) return
@@ -342,7 +344,7 @@ PanelWindow {
 
     Process {
         id: wxData
-        command: ["curl", "-fs", "--max-time", "5", "https://wttr.in?format=j1"]
+        command: ["python3", wxPanel.weatherScript]
         running: false
         stdout: StdioCollector {
             waitForEnd: true

@@ -1,0 +1,63 @@
+#!/bin/bash
+# Author - Anupam Biswas | HTMLDigger
+# Date: Apr 11, 14:12
+
+# Check if the script is being run as root
+if [ "$(id -u)" -ne 0 ]; then
+  echo "This program must be run as root. Please run again as root."
+  exit 1
+fi
+
+# User agreement prompt
+read -r -p "This script will make changes to your system's network configuration files. I am not responsible for any damage. Do you agree? [y/N] " check
+
+case "$check" in
+  [nN][oO]|[nN])
+    echo "Thank you! Have a nice day. Don't forget to subscribe to TechChip's YouTube Channel!"
+    exit 1
+    ;;
+  *)
+    echo ""
+    # System update prompt
+    read -p "Do you want to update your system? (Y/N) " ans
+    if [[ "$ans" =~ ^[Yy]$ ]]; then
+      echo "Updating package index..."
+      apt-get update -y
+      echo "Upgrading old packages..."
+      apt-get upgrade -y
+    fi
+    ;;
+esac
+
+echo ""
+echo "Downloading and installing necessary packages..."
+# Example of package installation (you can customize it further)
+# sudo apt-get install -y package_name
+
+# Run sudo apt autoremove to clean up unused packages
+echo "Running 'sudo apt autoremove' to clean up unused packages..."
+sudo apt-get autoremove -y
+
+# Clean apt cache to free up space
+echo "Cleaning up apt cache..."
+sudo apt-get clean
+
+# Remove old logs (note: be careful with this, ensure that it's safe for your system)
+echo "Clearing old logs..."
+sudo find /var/log -type f -iname '*.log' -exec truncate -s 0 {} \;
+
+# Clean up temporary files in /tmp directory
+echo "Cleaning up temporary files in /tmp..."
+sudo rm -rf /tmp/*
+
+# Clean up any residual files in /var/tmp
+echo "Cleaning up residual files in /var/tmp..."
+sudo rm -rf /var/tmp/*
+
+# If deborphan is installed, remove orphaned libraries
+if command -v deborphan &> /dev/null; then
+  echo "Removing orphaned packages..."
+  sudo deborphan | xargs sudo apt-get -y remove --purge
+fi
+
+echo "Cleanup complete!"
