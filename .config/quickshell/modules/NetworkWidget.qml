@@ -50,9 +50,12 @@ Item {
         : "signal_wifi_off"
 
     readonly property string tooltipText: {
-        if (mode === "wifi")     return ssid + " · " + signal + "%"
-        if (mode === "ethernet") return "↓ " + formatSpeed(dlRate) + "/s  ↑ " + formatSpeed(ulRate) + "/s"
-        return "Offline"
+        var vpn = root.vpnStatus.connected
+            ? " · VPN " + root.vpnStatus.statusText + " · " + root.vpnStatus.latencyText()
+            : ""
+        if (mode === "wifi")     return ssid + " · " + signal + "%" + vpn
+        if (mode === "ethernet") return "↓ " + formatSpeed(dlRate) + "/s  ↑ " + formatSpeed(ulRate) + "/s" + vpn
+        return "Offline" + vpn
     }
 
     // hideable via modNetwork — but only on ethernet/none; on WiFi always shown
@@ -215,6 +218,25 @@ Item {
             font.family: root.mono
             font.pixelSize: 12
             font.letterSpacing: 1
+        }
+
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.vpnStatus.connected
+            spacing: 3
+
+            IconText {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.vpnStatus.connected
+                text: "\uE32A"
+                color: root.vpnStatus.checking
+                    ? root.sumiHi
+                    : (root.vpnStatus.reachable ? root.green : root.seal)
+                font.pixelSize: 14
+                font.weight: Font.Medium
+                fill: 1
+                Behavior on color { ColorAnimation { duration: 160 } }
+            }
         }
     }
 

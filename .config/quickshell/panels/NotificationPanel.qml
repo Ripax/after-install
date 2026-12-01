@@ -3,6 +3,7 @@ import "../modules"
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
+import "../services"
 
 PanelWindow {
     id: notifPanel
@@ -18,19 +19,6 @@ PanelWindow {
 
     readonly property int barBottom: 35
     readonly property int gap: 8
-
-    // ── quickshell-owned notification history ────────────────────────────────
-    // Mako's history is capped (default max-history 5), so polling it and
-    // REPLACING our list each time loses everything older. Instead we MERGE each
-    // poll into our own retained history (capped 50) and persist it, so entries
-    // survive both mako dropping them and a quickshell restart.
-    //
-    // Identity: mako ids are a per-session counter that RESETS on a mako restart,
-    // so a bare id is ambiguous across restarts. We derive a session token
-    // (boot-id + mako pid + proc start-time) once per poll; when it changes we
-    // bump `generation`, and every entry is keyed "generation:id". Old entries
-    // (gen 0) and reused new ids (gen 1) therefore never collide. The bare id is
-    // used ONLY for makoctl dismiss/invoke operations.
 
     property var recent: []             // [{key,id,gen,appName,summary,body,firstSeen,active}]
     property var dismissed: ({})         // composite-key -> true (persisted)
@@ -51,7 +39,29 @@ PanelWindow {
     // scrollable list height cap, clamped to the monitor
     readonly property int listCap: Math.max(120, Math.min(420, notifPanel.height - 220))
 
-    Binding { target: root; property: "notifCount"; value: notifPanel.unreadCount }
+    NotificationBackend {
+        id: notificationBackend
+        onKindChanged: {
+            if (kind === "swaync" && root.notifVisible) {
+                root.notifVisible = false
+                toggleCenter()
+            } else if (kind === "mako") {
+                notifPanel.poll()
+            }
+        }
+    }
+
+    Connections {
+        target: root
+        function onNotifVisibleChanged() {
+            if (root.notifVisible && notificationBackend.kind === "swaync") {
+                root.notifVisible = false
+                notificationBackend.toggleCenter()
+            }
+        }
+    }
+
+    Binding { target: root; property: "notifCount"; value: notificationBackend.kind === "swaync" ? notificationBackend.count : notifPanel.unreadCount }
 
     // ── persistent cache (quickshell is the sole writer; write only on change) ──
     readonly property string cachePath: Quickshell.env("HOME") + "/.cache/qs-rise-notifications.json"
@@ -115,8 +125,8 @@ PanelWindow {
         }
     }
     function poll() {
-        if (!notifPanel.cacheLoaded) return
-        pollProc.running = false; pollProc.running = true
+        if (!notifPanel.cacheLoaded || notificationBackend.kind !== "mako" || pollProc.running) return
+        pollProc.running = true
     }
 
     // merge this poll's active(list) + history into our retained history
@@ -170,24 +180,15 @@ PanelWindow {
             out.push(ee)
         }
         out.sort(function(a, b) { return b.firstSeen - a.firstSeen })
-        if (out.length > 50) out = out.slice(0, 50)
-
-        // prune dismissed keys no longer present (bounds the set)
-        var present = {}
-        for (var o = 0; o < out.length; o++) present[out[o].key] = true
-        var nd = {}, changed = false
-        for (var dk in notifPanel.dismissed) {
-            if (present[dk]) nd[dk] = true; else changed = true
-        }
 
         notifPanel.recent = out                  // reassign → bindings fire
-        if (changed) notifPanel.dismissed = nd
         notifPanel.saveCache()
     }
 
     // ── actions ──
     Process { id: actionProc; command: ["bash", "-c", "true"] }
     function runMako(cmd) {
+        if (notificationBackend.kind !== "mako") return
         actionProc.command = ["bash", "-c", cmd + " 2>/dev/null || true"]
         actionProc.running = false; actionProc.running = true
     }
@@ -236,7 +237,7 @@ PanelWindow {
             easing.type: root.notifVisible ? Easing.OutCubic : Easing.InCubic
         }
     }
-    visible: reveal > 0.001
+    visible: notificationBackend.kind !== "swaync" && reveal > 0.001
     WlrLayershell.keyboardFocus: root.notifVisible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     onVisibleChanged: { if (visible) notifPanel.poll() }

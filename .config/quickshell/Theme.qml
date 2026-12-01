@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import Quickshell.Services.UPower
 import "Palette.js" as Palette
+import "services"
 
 Item {
     id: theme
@@ -1318,7 +1319,10 @@ Item {
         path: theme.idleStatePath
         watchChanges: theme._idleOmarchyShellSystem
         printErrors: false
-        onFileChanged: idleStateFile.reload()
+        onFileChanged: {
+            idleStateFile.reload()
+            theme.refreshRecordingStatus()
+        }
         onLoaded: {
             if (theme._idleOmarchyShellSystem) theme.stayAwake = true
         }
@@ -1519,6 +1523,12 @@ Item {
     // NetworkManager active (Omarchy 4.0) → the panel's iwctl scan/connect won't work,
     // so it shows an "open nmtui" button instead of an empty list
     property bool useNM: false
+    readonly property alias vpnStatus: vpnStatusService
+    VpnStatus {
+        id: vpnStatusService
+        enabled: theme.modNetwork || theme.networkMode !== "none" || theme.networkVisible
+        panelOpen: theme.networkVisible
+    }
     Process {
         command: ["bash", "-c", "systemctl is-active --quiet NetworkManager && echo 1 || echo 0"]
         running: true
@@ -1535,7 +1545,7 @@ Item {
     property bool modBluetooth:  false   // default off (toggle in ControlPanel)
     property bool modBrightness: true
     property bool modMedia:      true
-    property bool modQuick:      true    // G10 group pill (idle-inhibitor · media · theme)
+    property bool modQuick:      true       // G10 group pill (idle-inhibitor · media · theme)
     property bool modMpris:      true    // G9 now-playing / mpris pill
     property bool modClaude:     false   // default off (toggle in ControlPanel)
 
@@ -1805,8 +1815,8 @@ Item {
                     if (parts.length > wsField + 5) theme.styleShadow      = parts[wsField + 5] === "1"
                     if (parts.length > wsField + 6) theme.styleRadiusSmall = parts[wsField + 6] === "1"
                     // field wsField+7 (styleHeightMin) is reserved for offset
-                    // stability only — the Height toggle was removed (plan §1.4), so
-                    // it is intentionally NOT parsed: a stray "1" must not shrink pills
+                    // stability only — on older configs it toggled pill height (plan §1.4),
+                    // but it is intentionally NOT parsed: a stray "1" must not shrink pills
                     // when there is no UI to undo it. (saveWidgets still writes "0".)
                     if (parts.length > wsField + 8) {
                         var wss = parts[wsField + 8]

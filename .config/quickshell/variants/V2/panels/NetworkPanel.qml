@@ -535,6 +535,18 @@ PanelWindow {
                     UiText { text: "Link speed"; color: root.sumiHi; font.family: root.mono; font.pixelSize: 11; width: parent.width * 0.4 }
                     UiText { text: netPanel.linkSpeed; color: root.ink; font.family: root.mono; font.pixelSize: 11 }
                 }
+                Row {
+                    width: parent.width
+                    visible: root.vpnStatus.connected
+                    UiText { text: "VPN"; color: root.sumiHi; font.family: root.mono; font.pixelSize: 11; width: parent.width * 0.4 }
+                    UiText { text: root.vpnStatus.ipAddress + " · " + root.vpnStatus.latencyText(); color: root.vpnStatus.reachable ? root.green : root.sumi; font.family: root.mono; font.pixelSize: 11; width: parent.width * 0.6; elide: Text.ElideRight }
+                }
+                Row {
+                    width: parent.width
+                    visible: root.vpnStatus.connected
+                    UiText { text: "VPN profile"; color: root.sumiHi; font.family: root.mono; font.pixelSize: 11; width: parent.width * 0.4 }
+                    UiText { text: root.vpnStatus.connectionType; color: root.ink; font.family: root.mono; font.pixelSize: 11; width: parent.width * 0.6; elide: Text.ElideRight }
+                }
             }
 
             Rectangle { width: parent.width; height: 1; color: root.sep }
@@ -1292,8 +1304,8 @@ PanelWindow {
             "    /^[[:space:]]*-+[[:space:]]*$/ { seps++; next } " +
             "    seps>=2 && NF>0 { " +
             "      line=$0; conn=0; " +
-            "      if (line ~ /^[[:space:]]*>/) conn=1; " +
-            "      sub(/^[[:space:]]*>?[[:space:]]*/, \"\", line); " +
+            "      if (line ~ /^[[:space:]]?>/) conn=1; " +
+            "      sub(/^[[:space:]]>?[[:space:]]*/, \"\", line); " +
             "      if (match(line, /[[:space:]]+(open|psk|8021x|wep)[[:space:]]+\\*+[[:space:]]*$/)) { " +
             "        tail=substr(line, RSTART); ssid=substr(line, 1, RSTART-1); " +
             "        gsub(/[[:space:]]+$/, \"\", ssid); " +

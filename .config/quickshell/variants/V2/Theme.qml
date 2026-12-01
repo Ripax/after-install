@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import Quickshell.Services.UPower
 import "Palette.js" as Palette
+import "../../services"
 
 Item {
     id: theme
@@ -1969,6 +1970,12 @@ Item {
     // NetworkManager active (Omarchy 4.0) → the panel's iwctl scan/connect won't work,
     // so it shows an "open nmtui" button instead of an empty list
     property bool useNM: false
+    readonly property alias vpnStatus: vpnStatusService
+    VpnStatus {
+        id: vpnStatusService
+        enabled: theme.modNetwork || theme.networkMode !== "none" || theme.networkVisible
+        panelOpen: theme.networkVisible
+    }
     Process {
         command: ["bash", "-c", "systemctl is-active --quiet NetworkManager && echo 1 || echo 0"]
         running: true

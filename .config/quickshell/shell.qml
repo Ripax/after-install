@@ -5,6 +5,7 @@ import QtQuick
 import "core"
 import "app_launcher"
 import "lock_screen"
+import "services" as SharedServices
 // Quickshell's virtual filesystem scanner follows declared directory imports,
 // not arbitrary Loader URLs. The alias registers the complete V2 bundle while
 // keeping every V2 type uninstantiated until VariantHost selects it.
