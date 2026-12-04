@@ -84,6 +84,10 @@ hl.config({ scrolling = { fullscreen_on_one_column = true } })
 hl.config({ misc = {
     force_default_wallpaper = -1,
     disable_hyprland_logo = false,
+    mouse_move_enables_dpms = true,
+    key_press_enables_dpms = true,
+    enable_swallow = true,
+    swallow_regex = "^(kitty|[Aa]lacritty)$",
 } })
 hl.config({ layers = {
     allow_new_top_layers_over_existing_fullscreen = true,

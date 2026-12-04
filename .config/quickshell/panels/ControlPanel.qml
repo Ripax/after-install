@@ -621,7 +621,7 @@ PanelWindow {
                     readonly property var opts: [
                         { label: "Default", mode: "default" },
                         { label: "Numbers", mode: "numbers" },
-                        { label: "Magic",   mode: "magic"   }
+                        { label: "Apps",    mode: "magic"   }
                     ]
                     Repeater {
                         model: wsStyleRow.opts

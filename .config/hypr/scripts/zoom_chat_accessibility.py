@@ -1,0 +1,1 @@
+hypr/scripts/zoom_chat_accessibility.py

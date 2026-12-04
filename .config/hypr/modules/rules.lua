@@ -19,6 +19,12 @@ hl.window_rule({
 })
 
 hl.window_rule({
+    name = "float-file-roller",
+    match = { class = "^org[.]gnome[.]FileRoller$" },
+    float = true,
+})
+
+hl.window_rule({
     name = "fix-xwayland-drags",
     match = {
         class = "^$",
@@ -58,25 +64,31 @@ hl.window_rule({
     float = true,
 })
 
-hl.window_rule({
-    name = "float-zoom",
-    match = { class = "^zoom$" },
-    float = true,
-})
+-- hl.window_rule({
+--     name = "float-zoom",
+--     match = { class = "^zoom$" },
+--     float = true,
+-- })
 
-hl.window_rule({
-    name = "pin-zoom-annotate-toolbar",
-    match = { class = "^zoom$", title = "^annotate_toolbar$" },
-    pin = true,
-    no_blur = true,
-    border_size = 0,
-})
+-- hl.window_rule({
+--     name = "pin-zoom-annotate-toolbar",
+--     match = { class = "^zoom$", title = "^annotate_toolbar$" },
+--     pin = true,
+--     no_blur = true,
+--     border_size = 0,
+-- })
 
 hl.window_rule({
     name = "float-chromium-google-sign-in",
     match = { class = "^chromium$", title = "^Sign in - Google Accounts - Chromium$" },
     float = true,
     center = true,
+})
+
+hl.window_rule({
+    name = "float-firefox-google-sign-in",
+    match = { class = "^firefox$", title = "^Sign in - Google Accounts.*Mozilla Firefox$" },
+    float = true,
 })
 
 hl.window_rule({
@@ -87,6 +99,6 @@ hl.window_rule({
 
 hl.window_rule({
     name = "float-dneg-vpn-settings",
-    match = { class = "^python3$", title = "^DNEG VPN Settings$" },
+    match = { class = "^dneg-vpn$", title = "^DNEG VPN Settings — DNEG VPN$" },
     float = true,
 })

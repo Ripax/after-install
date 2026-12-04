@@ -779,7 +779,7 @@ PanelWindow {
                     readonly property var opts: [
                         { label: "Default", mode: "default" },
                         { label: "Numbers", mode: "numbers" },
-                        { label: "Magic",   mode: "magic"   },
+                        { label: "Apps",    mode: "magic"   },
                         { label: "Kanji",   mode: "kanji"   },
                         { label: "Frame",   mode: "rings"   },
                         { label: "Aurora",  mode: "aurora"  }

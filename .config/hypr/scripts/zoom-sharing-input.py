@@ -1,0 +1,1 @@
+hypr/scripts/zoom-sharing-input.py

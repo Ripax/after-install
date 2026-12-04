@@ -1,0 +1,1 @@
+hypr/scripts/zoom-chat-notifications.py
