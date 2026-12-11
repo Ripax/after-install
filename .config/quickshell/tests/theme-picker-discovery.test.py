@@ -22,7 +22,7 @@ class ThemePickerDiscoveryTest(unittest.TestCase):
             (template / "colors.toml").write_text('background = "#111111"\n')
             (template / "backgrounds/wall paper.jpg").write_bytes(b"image")
             javascript = 'const fs = require("fs"), vm = require("vm"); const ctx = {}; vm.createContext(ctx); vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx); console.log(ctx.preparePresetsCommand(process.argv[2], JSON.parse(process.argv[3])));'
-            for variant, aether in (("panels", True), ("variants/V2/panels", False)):
+            for variant, aether in (("panels", True), ("panels", False)):
                 root = {"useAetherPalette": aether, "omarchyCurrentRoot": str(home / "missing"),
                         "currentBackgroundPath": str(home / "missing-image"), "wallpaperSourcePaths": []}
                 result = subprocess.run(["node", "-e", javascript, str(ROOT / variant / "ImagePickerModel.js"),
@@ -43,7 +43,7 @@ class ThemePickerDiscoveryTest(unittest.TestCase):
             subprocess.run(["python3", str(ROOT / "services/wallpaper-theme.py"), "prepare-presets",
                             str(home / "missing"), str(template), str(themes), str(home / "missing-image")],
                            capture_output=True, text=True, check=True)
-            for variant in ("panels", "variants/V2/panels"):
+            for variant in ("panels",):
                 script = 'const fs = require("fs"), vm = require("vm"); const ctx = {}; vm.createContext(ctx); vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx); console.log(JSON.stringify(ctx.paletteForText(fs.readFileSync(process.argv[2], "utf8"))));'
                 palette = subprocess.run(["node", "-e", script, str(ROOT / variant / "ImagePickerModel.js"),
                                           str(themes / "qs-preset-tide/colors.toml")], capture_output=True, text=True, check=True)
@@ -74,7 +74,7 @@ class ThemePickerDiscoveryTest(unittest.TestCase):
             cache = home / ".cache/quickshell-theme-picker"
             cache.mkdir(parents=True)
             (cache / "existing.jpg").symlink_to(home / "missing.jpg")
-            for variant in ("panels", "variants/V2/panels"):
+            for variant in ("panels",):
                 for filename in ("ImageCarouselPanel.qml", "ImageCarouselHearthstone.qml", "ImageCarouselCarousel.qml"):
                     with self.subTest(variant=variant, picker=filename):
                         source = (ROOT / variant / filename).read_text()

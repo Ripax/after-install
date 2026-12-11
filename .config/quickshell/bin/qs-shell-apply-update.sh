@@ -3,9 +3,8 @@
 #
 # Topology: the live bar dir is a copy of the integrated versions/V1 payload from
 # the deploy clone at ~/.local/share/quickshell-dots by default (override with
-# QS_SHELL_REPO). That one payload contains the common bootstrap and both isolated
-# UI variants. Updating = verify one immutable target generation, deploy it and
-# restart the same host; active-variant remains external persistent state.
+# QS_SHELL_REPO). Updating verifies one immutable target generation, deploys it
+# and restarts the bar.
 #
 # MUST be launched outside the bar's service/cgroup, because this script stops
 # and restarts the bar. `setsid` is not enough for systemd-managed launches.
@@ -94,7 +93,7 @@ start_bar_instance_direct() {
 start_bar_instance() {
   if [ "$bar_lifecycle_mode" = "controller-active" ]; then
     bar_started_via_controller=1
-    "$BARCTL" start-wait >/dev/null 2>&1 9>&- || return 1
+    QSR_CONFIG="$DEST/shell.qml" "$BARCTL" start-wait >/dev/null 2>&1 9>&- || return 1
     return 0
   fi
   start_bar_instance_direct
@@ -123,9 +122,9 @@ detect_bar_lifecycle_mode() {
     return 0
   fi
 
-  status="$("$BARCTL" status 2>/dev/null)" || rc=$?
+  status="$(QSR_CONFIG="$DEST/shell.qml" "$BARCTL" status 2>/dev/null)" || rc=$?
   case "$rc:$status" in
-    0:v1|0:v2)
+    0:v1)
       bar_lifecycle_mode="controller-active"
       ;;
     3:stopped)
@@ -505,7 +504,7 @@ stop_bar_instances() {
   local rc=0
 
   if [ "$bar_lifecycle_mode" = "controller-active" ]; then
-    "$BARCTL" stop-wait >/dev/null 2>&1 9>&- || return 1
+    QSR_CONFIG="$DEST/shell.qml" "$BARCTL" stop-wait >/dev/null 2>&1 9>&- || return 1
     return 0
   fi
 
@@ -804,31 +803,28 @@ QML
   fail "Staged shell Quickshell smoke failed."
 }
 
-smoke_integrated_variants() {
+smoke_integrated_bar() {
   local root="$1" smoke wrapper out err qs_bin smoke_timeout smoke_platform detail
 
-  [ -f "$root/VariantRoot.qml" ] || fail "Integrated payload is missing the V1 VariantRoot."
-  [ -f "$root/variants/V2/VariantRoot.qml" ] || fail "Integrated payload is missing the V2 VariantRoot."
+  [ -f "$root/VariantRoot.qml" ] || fail "Integrated payload is missing VariantRoot."
+  [ ! -e "$root/variants/V2" ] || fail "Integrated payload contains the removed V2 bundle."
   [ -x "$root/core/qs-system-update.sh" ] || \
     fail "Integrated payload is missing the executable system-update adapter."
   qs_bin="${QS_SHELL_QUICKSHELL_BIN:-}"
   if [ -z "$qs_bin" ]; then
     qs_bin="$(command -v quickshell 2>/dev/null || command -v qs 2>/dev/null || true)"
   fi
-  [ -n "$qs_bin" ] || fail "quickshell is required for integrated variant smoke."
+  [ -n "$qs_bin" ] || fail "quickshell is required for integrated bar smoke."
 
   smoke="$(mktemp -d -p "$STATE_DIR" variant-smoke.XXXXXX)" || \
-    fail "Could not create integrated variant smoke directory."
+    fail "Could not create integrated bar smoke directory."
   wrapper="$root/.qs-variant-smoke.qml"
   cat > "$wrapper" <<'QML'
 import QtQuick
-// Register the complete lazy V2 type graph with Quickshell's VFS scanner.
-import "variants/V2" as V2Bundle
 
 QtObject {
   id: root
-  property var v1Component: null
-  property var v2Component: null
+  property var barComponent: null
   property bool finished: false
 
   function finish(ok, errorText) {
@@ -843,28 +839,20 @@ QtObject {
   }
 
   function evaluateStatus() {
-    if (v1Component === null || v2Component === null)
+    if (barComponent === null)
       return
-    if (v1Component.status === Component.Error) {
-      finish(false, "V1: " + v1Component.errorString())
-      return
-    }
-    if (v2Component.status === Component.Error) {
-      finish(false, "V2: " + v2Component.errorString())
+    if (barComponent.status === Component.Error) {
+      finish(false, barComponent.errorString())
       return
     }
-    if (v1Component.status === Component.Ready
-        && v2Component.status === Component.Ready)
+    if (barComponent.status === Component.Ready)
       finish(true, "")
   }
 
   Component.onCompleted: {
-    v1Component = Qt.createComponent(Qt.resolvedUrl("VariantRoot.qml"))
-    v2Component = Qt.createComponent(Qt.resolvedUrl("variants/V2/VariantRoot.qml"))
-    if (v1Component.status === Component.Loading)
-      v1Component.statusChanged.connect(function() { root.evaluateStatus() })
-    if (v2Component.status === Component.Loading)
-      v2Component.statusChanged.connect(function() { root.evaluateStatus() })
+    barComponent = Qt.createComponent(Qt.resolvedUrl("VariantRoot.qml"))
+    if (barComponent.status === Component.Loading)
+      barComponent.statusChanged.connect(function() { root.evaluateStatus() })
     evaluateStatus()
   }
 }
@@ -889,9 +877,9 @@ QML
   rm -f "$wrapper"
   rm -rf "$smoke"
   if [ -n "$detail" ]; then
-    fail "Integrated V1/V2 variant smoke failed: $detail"
+    fail "Integrated bar smoke failed: $detail"
   fi
-  fail "Integrated V1/V2 variant smoke failed."
+  fail "Integrated bar smoke failed."
 }
 
 ver="V1"
@@ -997,9 +985,7 @@ fi
 [ "$actual_post_boot_hook_blob" = "$state_post_boot_hook_blob" ] || \
   fail "Stored target does not match the checked post-boot hook blob."
 
-# Decide from the controller's live instance view whether the one integrated
-# shell owns the session. Its persisted VariantHost state preserves V1 or V2
-# across the stop/swap/restart transaction.
+# Decide from the controller's live instance view whether the shell owns the session.
 detect_bar_lifecycle_mode
 
 # Sweep any stage dir orphaned by a previously hard-killed run (SIGKILL / power
@@ -1042,7 +1028,7 @@ printf '%s\n' "$state_target" > "$stage/.qsrise-commit"
 printf '%s\n' "$state_payload_tree" > "$stage/.qsrise-payload-tree"
 write_progress "running" "testing" 3 ""
 smoke_stage "$stage"
-smoke_integrated_variants "$stage"
+smoke_integrated_bar "$stage"
 
 companion_paths=()
 for p in scripts systemd; do

@@ -3,7 +3,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 const vm = require("node:vm")
 
-const files = ["modules/WorkspaceWidget.qml", "variants/V2/modules/WorkspaceWidget.qml"]
+const files = ["modules/WorkspaceWidget.qml"]
 
 for (const file of files) {
     const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8")
