@@ -11,7 +11,6 @@ PanelWindow {
 
     required property var variantHost
     readonly property var theme: variantHost.activeItem ? variantHost.activeItem.settingsTheme : null
-    readonly property bool v2: variantHost.runningVariant === "v2"
     property int page: 0
     readonly property string themeGenerator: Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py"
     readonly property string generatedThemes: Quickshell.env("HOME") + "/.config/omarchy/themes"
@@ -436,7 +435,7 @@ PanelWindow {
                         }
                         Item { Layout.fillHeight: true }
                         Text {
-                            text: panel.v2 ? "Bar V2" : "Bar V1"
+                            text: "Bar"
                             color: panel.theme.sumi
                             font.family: panel.theme.mono; font.pixelSize: 10
                         }
@@ -486,14 +485,6 @@ PanelWindow {
                                     label: "Position"; setting: "barPosition"
                                     options: [{label: "Top", value: "top"}, {label: "Bottom", value: "bottom"}]
                                 }
-                                Loader {
-                                    Layout.fillWidth: true
-                                    active: panel.v2
-                                    sourceComponent: Choice {
-                                        label: "Bar shape"; setting: "barShellStyle"
-                                        options: [{label: "Full", value: "full"}, {label: "Fit", value: "fit"}, {label: "Dock", value: "dock"}, {label: "Notch", value: "notch"}]
-                                    }
-                                }
                                 SectionLabel { text: "Arrangement" }
                                 Flow {
                                     Layout.fillWidth: true; spacing: 6
@@ -502,8 +493,8 @@ PanelWindow {
                                         onClicked: { panel.close(); panel.theme.barUnlocked = true }
                                     }
                                     ActionButton { text: "Default layout"; onClicked: panel.theme.fnDefaultLayout() }
-                                    ActionButton { visible: !panel.v2; text: "Split all"; onClicked: panel.theme.fnSplitAll() }
-                                    ActionButton { visible: !panel.v2; text: "Merge all"; onClicked: panel.theme.fnMergeAll() }
+                                    ActionButton { text: "Split all"; onClicked: panel.theme.fnSplitAll() }
+                                    ActionButton { text: "Merge all"; onClicked: panel.theme.fnMergeAll() }
                                 }
                                 Choice {
                                     label: "Workspaces"; setting: "workspaceMode"
@@ -511,9 +502,7 @@ PanelWindow {
                                 }
                                 Choice {
                                     label: "Workspace style"; setting: "workspaceStyle"
-                                    options: panel.v2
-                                        ? [{label: "Default", value: "default"}, {label: "Numbers", value: "numbers"}, {label: "Apps", value: "magic"}, {label: "Kanji", value: "kanji"}, {label: "Frame", value: "rings"}, {label: "Aurora", value: "aurora"}]
-                                        : [{label: "Default", value: "default"}, {label: "Numbers", value: "numbers"}, {label: "Apps", value: "magic"}]
+                                    options: [{label: "Default", value: "default"}, {label: "Numbers", value: "numbers"}, {label: "Apps", value: "magic"}]
                                 }
                             }
 
@@ -523,9 +512,9 @@ PanelWindow {
                                 spacing: 10
                                 SectionLabel { text: "Opacity" }
                                 OpacityControl { label: "Bar and panels"; setting: "barOpacity"; minimum: 0.1 }
-                                OpacityControl { visible: !panel.v2; label: "Widget pills"; setting: "pillOpacity" }
+                                OpacityControl { label: "Widget pills"; setting: "pillOpacity" }
                                 Repeater {
-                                    model: panel.v2 ? [] : [{label: "Frosted bar", setting: "styleFrost"}]
+                                    model: [{label: "Frosted bar", setting: "styleFrost"}]
                                     delegate: Toggle {
                                         required property var modelData
                                         text: modelData.label; setting: modelData.setting
@@ -538,9 +527,7 @@ PanelWindow {
                                     wrapMode: Text.Wrap
                                 }
                                 Repeater {
-                                    model: panel.v2
-                                        ? [{label: "Bar border", setting: "barBorderEnabled"}, {label: "Panel and tooltip borders", setting: "panelTooltipBorderEnabled"}]
-                                        : [{label: "Borders", setting: "styleBorder"}, {label: "Shadows", setting: "styleShadow"}, {label: "Small corners", setting: "styleRadiusSmall"}]
+                                    model: [{label: "Borders", setting: "styleBorder"}, {label: "Shadows", setting: "styleShadow"}, {label: "Small corners", setting: "styleRadiusSmall"}]
                                     delegate: Toggle {
                                         required property var modelData
                                         text: modelData.label; setting: modelData.setting
@@ -584,15 +571,6 @@ PanelWindow {
                                 Toggle { text: "Power profile"; setting: "modPower" }
                                 Toggle { text: "Status"; setting: "modStatus" }
                                 Toggle { text: "Quick tools"; setting: "modQuick" }
-                                Repeater {
-                                    model: panel.v2
-                                        ? [{label: "GPU", setting: "modGpu"}, {label: "CPU temperature", setting: "modCpuTemperature"}, {label: "Storage", setting: "modStorage"}]
-                                        : []
-                                    delegate: Toggle {
-                                        required property var modelData
-                                        text: modelData.label; setting: modelData.setting
-                                    }
-                                }
                             }
 
                             ColumnLayout {

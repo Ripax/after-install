@@ -77,18 +77,15 @@ Item {
 
     IpcHandler {
         target: "lifecycle"
-        function version(): string {
-            return router.variantHost.runningVariant === "v2" ? "V2" : "V1"
-        }
+        function version(): string { return "V1" }
         function ready(): bool { return router.variantHost.ready }
     }
 
     IpcHandler {
         target: "variant"
-        function current(): string { return router.variantHost.runningVariant }
+        function current(): string { return "v1" }
         function state(): string { return router.variantHost.phase }
-        function error(): string { return router.variantHost.lastError }
-        function activate(version: string): void { router.variantHost.requestSwitch(version) }
+        function error(): string { return "" }
     }
 
     IpcHandler {
@@ -137,7 +134,7 @@ Item {
 
     Connections {
         target: router.variantHost
-        function onPhaseChanged() {
+        function onReadyChanged() {
             if (router.variantHost.ready) router.flush()
         }
     }
