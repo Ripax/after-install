@@ -51,7 +51,7 @@ Item {
     property alias bgRunning: applyBgProc.running
     property alias bgCommand: applyBgProc.command
     property alias errorText: applyBgError.text
-    QtObject { id: root; property bool imagePickerVisible: true; property string omarchyInstallRoot: "/missing" }
+    QtObject { id: root; property bool imagePickerVisible: true }
     QtObject { id: quickshell; function env(name) { return "/home/test" } }
     QtObject { id: applyBgProc; property bool running: false; property var command: [] }
     QtObject { id: applyThemeProc; property bool running: false; property var command: [] }
@@ -70,7 +70,7 @@ Item {
                     self.assertTrue(instance.property("bgRunning"))
                     self.assertTrue(instance.property("pickerVisible"))
                     command = instance.property("bgCommand").toVariant()
-                    self.assertEqual(command[-3:], ["apply-wallpaper", "/tmp/wall ' #100%.png", "/missing"])
+                    self.assertEqual(command[-2:], ["apply-wallpaper", "/tmp/wall ' #100%.png"])
                     instance.setProperty("errorText", "daemon unavailable")
                     instance.setProperty("bgRunning", False)
                     QMetaObject.invokeMethod(instance, "bgExited", Q_ARG("QVariant", 1))

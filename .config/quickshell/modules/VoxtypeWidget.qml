@@ -40,21 +40,13 @@ Item {
         onTextChanged: if (rootMod.state !== "recording") opacity = 1.0
     }
 
-    Process { id: modelProc;  command: ["bash", "-c", "omarchy-voxtype-model"] }
-    Process { id: configProc; command: ["bash", "-c", "omarchy-voxtype-config"] }
-
     TooltipMixin { id: tip; root: rootMod.root; owner: rootMod; text: rootMod.tooltipText }
 
     MouseArea {
         anchors.fill: parent
-        hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
         onEntered: tip.show()
         onExited:  { tip.hide() }
-        onClicked: (e) => {
-            tip.hide()
-            if (e.button === Qt.RightButton) { configProc.running = false; configProc.running = true }
-            else                             { modelProc.running = false;  modelProc.running = true }
-        }
     }
 }

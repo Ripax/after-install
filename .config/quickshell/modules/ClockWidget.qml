@@ -48,7 +48,7 @@ Item {
 
     Process {
         id: tzRunner
-        command: ["bash", "-c", "omarchy-launch-floating-terminal-with-presentation omarchy-tz-select 2>/dev/null"]
+        command: ["bash", decodeURIComponent(String(Qt.resolvedUrl("../core/qs-panel-launch.sh")).replace(/^file:\/\//, "")), "timezone"]
     }
 
     MouseArea {
@@ -63,8 +63,7 @@ Item {
                 root.clock12h = !root.clock12h;          // toggle 24h / 12h
             } else if (e.button === Qt.RightButton) {
                 tip.hide();
-                tzRunner.running = false;                // timezone picker (unchanged)
-                tzRunner.running = true;
+                if (!tzRunner.running) tzRunner.running = true;
             }
         }
     }

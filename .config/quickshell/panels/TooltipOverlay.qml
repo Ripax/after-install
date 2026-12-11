@@ -13,8 +13,6 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    // "quickshell" (not "omarchy-tooltip") so the theme's match:namespace quickshell
-    // blur rule frosts the tooltip too — same ride-the-theme mechanism as the bar.
     WlrLayershell.namespace: "quickshell"
     mask: Region {}
 

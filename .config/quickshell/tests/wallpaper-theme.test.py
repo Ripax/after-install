@@ -58,16 +58,13 @@ class WallpaperThemeTest(unittest.TestCase):
             wallpaper.write_bytes(b"wallpaper")
             themes = root / "themes"
             with patch.object(module.subprocess, "run") as run:
-                module.prepare_available_presets(root / "missing", template, root / "missing.png", [], themes)
+                module.prepare_available_presets(template, root / "missing.png", [], themes)
                 run.assert_not_called()
             theme = themes / "qs-preset-tide"
             image = theme / "backgrounds/wallpaper.png"
-            with patch.object(module.shutil, "which", return_value="/usr/bin/omarchy-theme-set"), patch.object(module.subprocess, "run") as run:
-                module.apply_directory(theme, root / "install", str(image))
-                self.assertEqual(run.call_args.args[0], ["/usr/bin/omarchy-theme-set", theme.name])
             with patch.object(module.shutil, "which", return_value=None), patch.object(module, "aether_executable", return_value="/usr/bin/aether"), patch.object(module.subprocess, "run") as run:
                 run.return_value.stdout = "Theme applied successfully\n"
-                module.apply_directory(theme, root / "install", str(image))
+                module.apply_directory(theme, str(image))
                 self.assertEqual(run.call_args.args[0], ["/usr/bin/aether", "--import-colors-toml", str(theme / "colors.toml"), "--wallpaper", str(image)])
 
     def test_wallpaper_apply_uses_available_backend_and_propagates_failures(self):
@@ -75,16 +72,16 @@ class WallpaperThemeTest(unittest.TestCase):
             image = Path(temporary) / "wall ' #100%.png"
             image.touch()
             with patch.object(module.shutil, "which", side_effect=lambda name: "/usr/bin/awww" if name == "awww" else None), patch.object(module.subprocess, "run") as run:
-                module.apply_wallpaper(str(image), str(Path(temporary) / "missing"))
+                module.apply_wallpaper(str(image))
                 self.assertEqual(run.call_args.args[0], ["/usr/bin/awww", "img", str(image)])
                 run.side_effect = subprocess.CalledProcessError(1, "awww", stderr="daemon unavailable")
                 with self.assertRaises(subprocess.CalledProcessError):
-                    module.apply_wallpaper(str(image), str(Path(temporary) / "missing"))
+                    module.apply_wallpaper(str(image))
             with patch.object(module.shutil, "which", return_value=None):
                 with self.assertRaisesRegex(ValueError, "No supported wallpaper command"):
-                    module.apply_wallpaper(str(image), str(Path(temporary) / "missing"))
+                    module.apply_wallpaper(str(image))
 
-    def test_wallpaper_apply_cli_uses_omarchy_or_awww_and_reports_errors(self):
+    def test_wallpaper_apply_cli_uses_awww_and_reports_errors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             image = root / "wall ' #100%.png"
@@ -96,21 +93,13 @@ class WallpaperThemeTest(unittest.TestCase):
             executable.write_text('#!' + sys.executable + '\nimport json, os, sys\nwith open(os.environ["TEST_ARGS"], "w") as output: json.dump(sys.argv[1:], output)\nif os.environ.get("TEST_FAIL"): print("daemon unavailable", file=sys.stderr); sys.exit(7)\n')
             executable.chmod(0o755)
             environment = dict(os.environ, PATH=str(bindir), TEST_ARGS=str(arguments))
-            command = [sys.executable, str(ROOT_SERVICE), "apply-wallpaper", str(image), str(root / "missing")]
+            command = [sys.executable, str(ROOT_SERVICE), "apply-wallpaper", str(image)]
             result = subprocess.run(command, env=environment, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(arguments.read_text()), ["img", str(image)])
             result = subprocess.run(command, env=dict(environment, TEST_FAIL="1"), capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("daemon unavailable", result.stderr)
-            omarchy = root / "omarchy/bin/omarchy-theme-bg-set"
-            omarchy.parent.mkdir(parents=True)
-            shutil.copyfile(executable, omarchy)
-            omarchy.chmod(0o755)
-            command[-1] = str(root / "omarchy")
-            result = subprocess.run(command, env=environment, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(arguments.read_text()), [str(image)])
             image.unlink()
             arguments.unlink()
             result = subprocess.run(command, env=environment, capture_output=True, text=True)
@@ -275,8 +264,8 @@ class WallpaperThemeTest(unittest.TestCase):
             (theme / "quickshell-preview.json").write_text('{}')
             (theme / "colors.toml").write_text('background = "#111111"\n')
             with patch.object(module.shutil, "which", return_value=None), patch.object(module, "aether_executable", return_value=None), patch.object(module.subprocess, "run") as run:
-                with self.assertRaisesRegex(ValueError, "omarchy-theme-set"):
-                    module.apply(theme.name, root, root / "missing")
+                with self.assertRaisesRegex(ValueError, "Aether"):
+                    module.apply(theme.name, root)
                 run.assert_not_called()
 
     def test_apply_invokes_existing_tool_only_on_request(self):
@@ -286,11 +275,12 @@ class WallpaperThemeTest(unittest.TestCase):
             theme.mkdir()
             (theme / "quickshell-preview.json").write_text('{}')
             (theme / "colors.toml").write_text('background = "#111111"\n')
-            with patch.object(module.shutil, "which", return_value="/usr/bin/omarchy-theme-set"), patch.object(module.subprocess, "run") as run:
-                module.apply(theme.name, root, str(root))
-                self.assertEqual(run.call_args.args[0], ["/usr/bin/omarchy-theme-set", theme.name])
+            with patch.object(module, "aether_executable", return_value="/usr/bin/aether"), patch.object(module.subprocess, "run") as run:
+                run.return_value.stdout = "Theme applied successfully\n"
+                module.apply(theme.name, root)
+                self.assertEqual(run.call_args.args[0], ["/usr/bin/aether", "--import-colors-toml", str(theme / "colors.toml")])
 
-    def test_apply_uses_aether_with_wallpaper_when_omarchy_is_unavailable(self):
+    def test_apply_uses_aether_with_wallpaper(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             theme = root / "wallpaper-123456abcdef"
@@ -302,7 +292,7 @@ class WallpaperThemeTest(unittest.TestCase):
             (theme / "quickshell-preview.json").write_text(json.dumps({"wallpaper": str(wallpaper)}))
             with patch.object(module.shutil, "which", return_value=None), patch.object(module, "aether_executable", return_value="/usr/bin/aether"), patch.object(module.subprocess, "run") as run:
                 run.return_value.stdout = "Theme applied successfully\n"
-                result = module.apply(theme.name, root, str(root))
+                result = module.apply(theme.name, root)
             self.assertEqual(run.call_args.args[0], ["/usr/bin/aether", "--import-colors-toml", str(theme / "colors.toml"), "--wallpaper", str(wallpaper)])
             self.assertEqual(result["colors"]["background"], "#112233")
 
@@ -317,7 +307,7 @@ class WallpaperThemeTest(unittest.TestCase):
             (root / "colors.toml").write_text('background = "#112233"\n')
             with patch.object(module.shutil, "which", return_value=None), patch.object(module, "aether_executable", return_value="/usr/bin/aether"), patch.object(module.subprocess, "run") as run:
                 run.return_value.stdout = "Theme applied successfully\n"
-                module.apply_directory(root, root / "missing", str(preview))
+                module.apply_directory(root, str(preview))
             self.assertEqual(run.call_args.args[0][-2:], ["--wallpaper", str(wallpaper)])
 
     def test_aether_discovery_uses_desktop_entry(self):
@@ -348,7 +338,7 @@ class WallpaperThemeTest(unittest.TestCase):
                                XDG_DATA_HOME=str(home / ".local/share"), XDG_DATA_DIRS=str(home / "empty"),
                                AETHER_TEST_ARGS=str(arguments))
             result = subprocess.run([sys.executable, str(ROOT_SERVICE), "apply-picker", str(theme),
-                                     str(home / "missing"), str(wallpaper)], env=environment,
+                                     str(wallpaper)], env=environment,
                                     capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(result.stdout)["colors"]["background"], "#112233")
             self.assertEqual(arguments.read_text().splitlines(),

@@ -20,7 +20,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-image-carousel-cr"
+    WlrLayershell.namespace: "qs-image-carousel-cr"
     WlrLayershell.keyboardFocus: panel.visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     readonly property bool active: root.pickerStyle === "carousel"
@@ -118,7 +118,7 @@ PanelWindow {
     function openOnlineSearch() {
         root.imagePickerVisible = false
         var url = isThemeMode
-            ? "https://github.com/search?q=omarchy+theme&type=repositories"
+            ? "https://github.com/search?q=aether+theme&type=repositories"
             : "https://unsplash.com/s/photos/desktop-wallpaper"
         Quickshell.execDetached(["xdg-open", url])
     }
@@ -166,15 +166,15 @@ PanelWindow {
         command: requestMode === "theme"
             ? ["bash", "-c",
                "CACHE=$HOME/.cache/quickshell-theme-picker; " +
-               "name=$(cat " + panel.shq(root.themeNamePath) + " 2>/dev/null || true); " +
+               "name=" + panel.shq(root.currentThemeName) + "; " +
                "for ext in png jpg jpeg webp; do f=\"$CACHE/$name.$ext\"; [ -L \"$f\" ] && echo \"$f\" && exit 0; done; echo ''"]
-            : ["bash", "-c", "readlink -f " + panel.shq(root.currentBackgroundPath) + " 2>/dev/null || true"]
+            : ["bash", "-c", "awww query 2>/dev/null || true"]
         running: false
         stdout: StdioCollector {
             onStreamFinished: {
                 var mode = currentProc.requestMode
                 if (mode !== panel.modeKey() || !root.imagePickerVisible || !panel.active) return
-                panel.currentImage = this.text.trim()
+                panel.currentImage = mode === "theme" ? this.text.trim() : Model.currentWallpaperForOutput(this.text, root.activePopupScreenName)
                 // instant: paint from the cached scan while we refresh live
                 cacheProc.requestMode = mode
                 cacheProc.command = ["cat", panel.scanCachePathFor(mode)]
@@ -211,7 +211,7 @@ PanelWindow {
                 "hash_for() { local s=\"$1\" r m key h tmp; r=$(readlink -f \"$s\" 2>/dev/null || printf '%s' \"$s\"); m=$(stat -Lc '%s:%Y:%Z' \"$s\" 2>/dev/null) || return 1; key=\"$r|$m\"; h=$(awk -F '\\t' -v k=\"$key\" '$1 == k { v=$2 } END { print v }' \"$HASHCACHE\" 2>/dev/null); if [ -z \"$h\" ]; then h=$(sha256sum \"$s\" 2>/dev/null | cut -d' ' -f1); [ -n \"$h\" ] || return 1; tmp=\"$HASHCACHE.$$\"; { awk -F '\\t' -v k=\"$key\" '$1 != k' \"$HASHCACHE\" 2>/dev/null; printf '%s\\t%s\\n' \"$key\" \"$h\"; } > \"$tmp\" && mv -f \"$tmp\" \"$HASHCACHE\"; fi; printf '%s' \"$h\"; };",
                 "thumb_for() { local s=\"$1\" k; k=$(hash_for \"$s\") || return 1; printf '%s/%s-512.jpg' \"$D\" \"$k\"; };",
                 "declare -A seenThemes;",
-                "for d in ~/.config/aether/themes/* ~/.config/omarchy/themes/* ~/.local/share/omarchy/themes/*; do",
+                "for d in ~/.config/aether/themes/* ~/.config/quickshell/themes/*; do",
                 "  [ -d \"$d\" ] || continue;",
                 "  name=$(basename \"$d\");",
                 "  prev=\"\";",
@@ -272,12 +272,12 @@ PanelWindow {
         if (isThemeMode) {
             if (applyThemeProc.running || !imageArray[selectedIndex].dir) return
             panel.themeApplyError = ""
-            applyThemeProc.command = ["python3", Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py", "apply-picker", imageArray[selectedIndex].dir, root.omarchyInstallRoot, path]
+            applyThemeProc.command = ["python3", Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py", "apply-picker", imageArray[selectedIndex].dir, path]
             applyThemeProc.running = true
             return
         } else {
             panel.themeApplyError = ""
-            applyBgProc.command = ["python3", Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py", "apply-wallpaper", path, root.omarchyInstallRoot]
+            applyBgProc.command = ["python3", Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py", "apply-wallpaper", path]
             applyBgProc.running = true
         }
     }
@@ -337,6 +337,7 @@ PanelWindow {
         if (mode !== panel.modeKey() || panel.loadedMode !== mode || !root.imagePickerVisible || !panel.active) return
         var t = String(text || "")
         if (fromCache && !t.trim()) return   // cache empty → wait for live scan; live empty → fall through to empty-state
+        if (fromCache && mode === "theme" && !Model.themeRowsInRoots(t, Quickshell.env("HOME"))) return
         if (fromCache && panel.scanHasOriginalThumbs(t)) return
         if (fromCache && panel.imagesLoaded) return          // live scan already won
         if (!fromCache && t.trim() === panel._lastScan.trim() && panel.imagesLoaded) {

@@ -17,12 +17,13 @@ assert.doesNotMatch(shell, /StateService|VariantHost|variants\//)
 assert.equal(fs.existsSync(path.join(root, "variants")), false)
 assert.doesNotMatch(control, /label: "(?:Reload|V\d+)"|Quickshell\.reload|requestSwitch/)
 assert.doesNotMatch(router, /function activate\(/)
-for (const target of ["lifecycle", "layout", "settings", "omarchy.system-update", "reactor", "theme", "picker"])
+for (const target of ["lifecycle", "layout", "settings", "system-update", "reactor", "theme", "picker"])
     assert.ok(router.includes(`target: "${target}"`), `${target} IPC remains available`)
 assert.match(settings, /variantHost\.activeItem\.settingsTheme/)
 assert.match(settings, /panel\.openPicker\("theme"\)/)
 assert.match(settings, /panel\.openPicker\("wallpaper"\)/)
-assert.match(settings, /panel\.theme\.ipcApplyTheme\(applyOutput\.text\)/)
+assert.doesNotMatch(settings, /Wallpaper path|Saved generated themes|Apply generated theme|Generate preview|selectedPreview/)
+assert.match(settings, /onWallpaperSourcePathsChanged\(\)[\s\S]*?panel\.generateMissing\(\)/)
 assert.match(updater, /\[ ! -e "\$root\/variants" \]/)
 assert.match(updater, /QSR_CONFIG="\$DEST\/shell\.qml" "\$BARCTL" status/)
 
@@ -37,7 +38,6 @@ const settingsContext = vm.createContext({
     },
     visible: false,
     awaitingWallpaperSources: false,
-    reloadPreviews: () => settingsCalls.push("reloadPreviews"),
     generateMissing: () => settingsCalls.push("generateMissing")
 })
 vm.runInContext(settings.slice(settings.indexOf("    function open()"), settings.indexOf("    function close()")), settingsContext)
@@ -48,7 +48,20 @@ settingsContext.open()
 assert.equal(settingsContext.visible, true)
 assert.equal(settingsContext.theme.barUnlocked, false)
 assert.equal(settingsContext.awaitingWallpaperSources, true)
-assert.deepEqual(settingsCalls, ["closePopups", "reloadPreviews", "generateMissing"])
+assert.deepEqual(settingsCalls, ["closePopups", "generateMissing"])
+
+const batchContext = vm.createContext({
+    theme: { themeRoot: "/theme", wallpaperSourcePaths: ["/wallpapers", "/other wallpapers"] },
+    themeGenerator: "/generator", generatedThemes: "/generated",
+    batchProcess: { running: false }, batchPending: false, batchError: true, batchMessage: ""
+})
+vm.runInContext(settings.slice(settings.indexOf("    function generateMissing()"), settings.indexOf("    function open()")), batchContext)
+batchContext.generateMissing()
+assert.deepEqual(Array.from(batchContext.batchProcess.command), ["python3", "/generator", "generate-missing", "/theme", "/generated", "/wallpapers", "/other wallpapers", "--mode", "dark"])
+assert.equal(batchContext.batchProcess.running, true)
+assert.equal(batchContext.batchError, false)
+batchContext.generateMissing()
+assert.equal(batchContext.batchPending, true)
 
 const calls = []
 const activeItem = {

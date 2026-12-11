@@ -20,7 +20,7 @@ for (const testCase of cases) {
         workspaceStyle: "default", barPosition: "top", styleBorder: true,
         modStatus: true, modQuick: true, modCpu: true, modVolume: true,
         modMpris: true, aiTool: "claude", styleFrost: false,
-        launcherLogoMode: "text", launcherLogoText: "omarchy", launcherLogoIcon: "omarchy",
+        launcherLogoMode: "text", launcherLogoText: "arch", launcherLogoIcon: "arch",
         archBadgePackages: true, archBadgeThemes: true, archBadgeShell: true,
         compactNetwork: false, compactBattery: false, compactBrightness: false,
         compactCpu: false, compactMemory: false, compactVolume: false,

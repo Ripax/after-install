@@ -3,7 +3,7 @@ import "../modules"
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import "../OmarchyPower.js" as OmarchyPower
+import "../Power.js" as Power
 
 PanelWindow {
     id: batPanel
@@ -15,7 +15,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-battery"
+    WlrLayershell.namespace: "qs-battery"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
@@ -184,7 +184,7 @@ PanelWindow {
 
     Process {
         id: batData
-        command: ["bash", "-c", OmarchyPower.batteryDataCmd]
+        command: ["bash", "-c", Power.batteryDataCmd]
         running: false
         stdout: StdioCollector {
             onStreamFinished: {

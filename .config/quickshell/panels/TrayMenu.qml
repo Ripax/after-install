@@ -15,7 +15,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-traymenu"
+    WlrLayershell.namespace: "qs-traymenu"
 
     readonly property int barBottom: 35
     readonly property int gap: 8

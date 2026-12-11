@@ -123,8 +123,8 @@ for (const [name, value] of Object.entries(expectedPreferences))
 assert.equal(fresh._widgetsLoaded, true)
 const restored = {
     ...expectedPreferences,
-    launcherLogoTextValid: value => ["omarchy", "hyprland", "arch", "omacom"].includes(value),
-    launcherLogoIconValid: value => ["omarchy", "hyprland", "arch"].includes(value)
+    launcherLogoTextValid: value => ["hyprland", "arch"].includes(value),
+    launcherLogoIconValid: value => ["hyprland", "arch"].includes(value)
 }
 const custom = "1 0 1 1 1 10 carousel 1 0 0 1 1 0 numbers bottom 0 0 1 1 0 0 codex 0 text arch arch 0 0 0 1 1 1 1 1 1 1 0 1 0.40 0.30"
 vm.runInNewContext(`(function () { ${load} }).call({ text: input })`, { theme: restored, input: custom })

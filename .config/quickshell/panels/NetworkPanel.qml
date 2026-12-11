@@ -14,7 +14,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-network"
+    WlrLayershell.namespace: "qs-network"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
@@ -178,8 +178,7 @@ PanelWindow {
         } else {
             // unknown secured network — needs passphrase → open impala
             root.networkVisible = false
-            wifiRunner.running = false
-            wifiRunner.running = true
+            openWifiSettings()
         }
     }
 
@@ -290,8 +289,7 @@ PanelWindow {
     onSavedOnlyChanged: resetNetworkSelection()
 
     function openWifiSettings() {
-        wifiRunner.running = false
-        wifiRunner.running = true
+        if (!wifiRunner.running) wifiRunner.running = true
     }
 
     function refreshNmNetworks() {
@@ -731,9 +729,6 @@ PanelWindow {
                 }
             }
 
-            // Available / saved profiles. Both views use the native
-            // NetworkManager objects on Omarchy 4 and the iwctl snapshot on
-            // legacy installations.
             Row {
                 width: parent.width
                 height: 28
@@ -1173,8 +1168,6 @@ PanelWindow {
                 }
             }
 
-            // NetworkManager (Omarchy 4.0): the iwctl scan/connect don't apply here →
-            // show an nmtui shortcut if the Quickshell.Networking adapter is unavailable.
             Rectangle {
                 width: parent.width
                 height: 52; radius: 6

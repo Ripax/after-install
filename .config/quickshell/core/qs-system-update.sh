@@ -4,30 +4,6 @@
 # never has to probe an older privileged apply helper with an unknown option.
 set -euo pipefail
 
-OMARCHY_SYSTEM_ROOT="${QS_ARCH_OMARCHY_SYSTEM_ROOT:-/usr/share/omarchy}"
-OMARCHY_USER_ROOT="${QS_ARCH_OMARCHY_USER_ROOT:-$HOME/.local/share/omarchy}"
-
-resolve_command() {
-  local override_name="$1" command_name="$2"
-  shift 2
-  local candidate
-
-  if [[ -v $override_name ]]; then
-    candidate="${!override_name}"
-    [ -x "$candidate" ] && readlink -f "$candidate"
-    return 0
-  fi
-
-  candidate="$(type -P "$command_name" 2>/dev/null || true)"
-  for candidate in "$candidate" "$@"; do
-    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-      readlink -f "$candidate"
-      return 0
-    fi
-  done
-  return 0
-}
-
 resolve_pacman() {
   local candidate
   if [[ -v QS_ARCH_PACMAN_PROBE_COMMAND ]]; then
@@ -44,7 +20,7 @@ resolve_pacman() {
 }
 
 probe_backend() {
-  local helper="$1" updater cli pacman protocol="missing"
+  local helper="$1" pacman protocol="missing"
 
   if [ -x "$helper" ]; then
     if grep -Fqx '# QS_ARCH_APPLY_PROTOCOL=2' "$helper"; then
@@ -54,31 +30,16 @@ probe_backend() {
     fi
   fi
 
-  updater="$(resolve_command QS_ARCH_OMARCHY_UPDATE_COMMAND omarchy-update \
-    "$OMARCHY_USER_ROOT/bin/omarchy-update" \
-    "$OMARCHY_SYSTEM_ROOT/bin/omarchy-update")"
-  cli="$(resolve_command QS_ARCH_OMARCHY_CLI_COMMAND omarchy \
-    "$OMARCHY_USER_ROOT/bin/omarchy" \
-    "$OMARCHY_SYSTEM_ROOT/bin/omarchy")"
-
-  if [ -n "$updater" ]; then
-    printf 'omarchy\tupdate\t%s\t%s\n' "$updater" "$protocol"
-  elif [ -n "$cli" ]; then
-    printf 'omarchy\tcli\t%s\t%s\n' "$cli" "$protocol"
-  elif [ -d "$OMARCHY_SYSTEM_ROOT" ] || [ -d "$OMARCHY_USER_ROOT" ]; then
-    printf 'omarchy-broken\tnone\t\t%s\n' "$protocol"
+  pacman="$(resolve_pacman)"
+  if [ -n "$pacman" ]; then
+    printf 'arch\tapply\t%s\t%s\n' "$helper" "$protocol"
   else
-    pacman="$(resolve_pacman)"
-    if [ -n "$pacman" ]; then
-      printf 'arch\tapply\t%s\t%s\n' "$helper" "$protocol"
-    else
-      printf 'unsupported\tnone\t\t%s\n' "$protocol"
-    fi
+    printf 'unsupported\tnone\t\t%s\n' "$protocol"
   fi
 }
 
 launch_terminal() {
-  local terminal presentation inner
+  local terminal
   [ "$#" -gt 0 ] || {
     printf 'qs-system-update: update command is missing\n' >&2
     exit 64
@@ -95,14 +56,7 @@ launch_terminal() {
     exec "$terminal" "$@"
   fi
 
-  presentation="$(resolve_command QS_TEST_SYSTEM_UPDATE_PRESENTATION_LAUNCHER \
-    omarchy-launch-floating-terminal-with-presentation \
-    "$OMARCHY_USER_ROOT/bin/omarchy-launch-floating-terminal-with-presentation" \
-    "$OMARCHY_SYSTEM_ROOT/bin/omarchy-launch-floating-terminal-with-presentation")"
-  if [ -n "$presentation" ]; then
-    printf -v inner '%q ' "$@"
-    exec "$presentation" "${inner% }"
-  elif terminal="$(type -P xdg-terminal-exec 2>/dev/null)"; then
+  if terminal="$(type -P xdg-terminal-exec 2>/dev/null)"; then
     exec "$terminal" --hold -- "$@"
   elif terminal="$(type -P footclient 2>/dev/null)"; then
     exec "$terminal" --hold "$@"
@@ -130,6 +84,47 @@ launch_terminal() {
   exit 69
 }
 
+review_aur() {
+  local package helper answer status
+  [ "$#" -gt 0 ] || {
+    printf 'qs-system-update: no AUR packages were selected\n' >&2
+    return 64
+  }
+  for package in "$@"; do
+    if [[ ! "$package" =~ ^[a-zA-Z0-9@][a-zA-Z0-9@._+-]*$ ]]; then
+      printf 'qs-system-update: invalid AUR package name: %s\n' "$package" >&2
+      return 64
+    fi
+  done
+
+  if helper="$(type -P paru 2>/dev/null)"; then
+    :
+  elif helper="$(type -P yay 2>/dev/null)"; then
+    :
+  else
+    printf 'qs-system-update: install paru or yay to update AUR packages\n' >&2
+    return 69
+  fi
+
+  printf 'AUR packages selected for review:\n'
+  printf '  %s\n' "$@"
+  printf '\nAUR builds run untrusted PKGBUILDs and may install or upgrade dependencies\n'
+  printf 'that were not included in the security scan. This is not a full repo upgrade.\n'
+  printf 'Review the PKGBUILDs in %s before approving its prompts.\n' "${helper##*/}"
+  printf 'Type INSTALL to start the AUR helper, or press Enter to cancel: '
+  if ! IFS= read -r answer || [ "$answer" != INSTALL ]; then
+    printf '\nAUR update cancelled.\n'
+    return 0
+  fi
+
+  status=0
+  "$helper" -S --aur --needed --confirm -- "$@" || status=$?
+  if [ "$status" -ne 0 ]; then
+    printf '\nqs-system-update: AUR helper failed (exit %s)\n' "$status" >&2
+  fi
+  return "$status"
+}
+
 case "${1:-}" in
   --probe)
     [ -n "${2:-}" ] || {
@@ -142,8 +137,22 @@ case "${1:-}" in
     shift
     launch_terminal "$@"
     ;;
+  --aur-review)
+    shift
+    review_aur "$@"
+    ;;
+  --aur-session)
+    shift
+    status=0
+    review_aur "$@" || status=$?
+    if [ "$status" -ne 0 ] && [ -t 0 ]; then
+      printf '\nPress Enter to close this terminal: '
+      IFS= read -r _ || true
+    fi
+    exit "$status"
+    ;;
   *)
-    printf 'qs-system-update: expected --probe or --launch\n' >&2
+    printf 'qs-system-update: expected --probe, --launch or --aur-review\n' >&2
     exit 64
     ;;
 esac

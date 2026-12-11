@@ -11,19 +11,15 @@ Item {
     property var variantHost: null
     signal reactorTest(string kind, string arg)
 
-    property string omarchyCurrentRoot: Quickshell.env("HOME") + "/.config/omarchy/current"
-    property string omarchyInstallRoot: Quickshell.env("HOME") + "/.local/share/omarchy"
-    property bool omarchyCurrentRootResolved: false
-    property bool useAetherPalette: false
-    readonly property string themeNamePath: omarchyCurrentRoot + "/theme.name"
-    readonly property string colorsPath: useAetherPalette ? Quickshell.env("HOME") + "/.config/aether/theme/colors.toml" : omarchyCurrentRoot + "/theme/colors.toml"
-    readonly property string currentBackgroundPath: omarchyCurrentRoot + "/background"
-    readonly property string currentBackgroundsPath: omarchyCurrentRoot + "/theme/backgrounds"
+    readonly property string themeRoot: Quickshell.env("HOME") + "/.config/aether/theme"
+    readonly property string themeNamePath: Quickshell.env("HOME") + "/.config/quickshell/theme.name"
+    readonly property string colorsPath: themeRoot + "/colors.toml"
+    readonly property string currentBackgroundsPath: themeRoot + "/backgrounds"
     readonly property string picturesWallpapersPath: Quickshell.env("HOME") + "/Pictures/wallpapers"
     property string currentThemeName: ""
     readonly property string userBackgroundsPath: currentThemeName === ""
         ? ""
-        : Quickshell.env("HOME") + "/.config/omarchy/backgrounds/" + currentThemeName
+        : Quickshell.env("HOME") + "/.config/quickshell/backgrounds/" + currentThemeName
     readonly property var wallpaperSourcePaths: userBackgroundsPath === ""
         ? [currentBackgroundsPath, picturesWallpapersPath]
         : [currentBackgroundsPath, userBackgroundsPath, picturesWallpapersPath]
@@ -36,7 +32,6 @@ Item {
     }
 
     function reloadCurrentThemeFiles() {
-        if (!omarchyCurrentRootResolved) return
         themeReloadDebounce.restart()
     }
 
@@ -1160,31 +1155,17 @@ Item {
     property bool modWeather:    true
     property bool modNetwork:    true
     property string networkMode: "none"   // mirrored from NetworkWidget: wifi/ethernet/none
-    property bool omarchyUpdateAvail: false   // mirrored from UpdateWidget (6h poll)
     // Centralized status indicators. These live on Theme so BarSlot-per-monitor
     // widgets don't each spawn their own status poller.
-    property bool stayAwake: false            // idle lock disabled / stay-awake indicator
+    readonly property bool stayAwake: idleInhibited
     readonly property bool hypridleAwake: stayAwake // compatibility alias for older modules
-    property bool _idleBackendChecked: false
-    property bool _idleOmarchyShellBackend: false
-    property bool _idleOmarchyShellSystem: false
-    property bool _omarchyBackendReprobePending: false
-    property int _omarchyBackendRetryIndex: 0
-    readonly property var _omarchyBackendRetryDelays: [2000, 5000, 15000]
-    readonly property string omarchyShellConfigPath: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
-    readonly property string idleStatePath: Quickshell.env("HOME") + "/.local/state/omarchy/indicators/stay-awake"
     property bool notifSilenced: false        // notification do-not-disturb mode
-    property bool _notifBackendChecked: false
-    property bool _notifOmarchyShellBackend: false
-    property bool _notifOmarchyShellSystem: false
-    readonly property string notificationsStatePath: Quickshell.env("HOME") + "/.local/state/omarchy/notifications.json"
     property bool screenRecording: false
     property int screenRecordingElapsed: 0
     property string _screenRecordingPid: ""
     property string _screenRecordingElapsedProbePid: ""
     property int _screenRecordingBaseElapsed: 0
     property real _screenRecordingBaseMs: 0
-    readonly property string screenRecordingStatePath: "/tmp/omarchy-screenrecord-filename"
     property bool _recordingRefreshPending: false
     property string voxState: "idle"          // idle/recording/transcribing
     property string voxHint: ""
@@ -1192,71 +1173,10 @@ Item {
     readonly property bool _statusPollingWanted: modStatus || barAnim === 7
     readonly property bool _voxActive: voxState === "recording" || voxState === "transcribing"
 
-    function refreshIdleStatus() {
-        if (!_idleBackendChecked) return
-        if (_idleOmarchyShellSystem) {
-            idleStateFile.reload()
-            return
-        }
-        if (!idleProc.running) idleProc.running = true
-    }
     function refreshStatusIndicators() {
-        refreshIdleStatus()
         refreshNotificationStatus()
     }
-    function reprobeOmarchyShellBackends() {
-        if (idleBackendProc.running || notifBackendProc.running) {
-            _omarchyBackendReprobePending = true
-            return
-        }
-        _omarchyBackendReprobePending = false
-        idleBackendProc.running = true
-        notifBackendProc.running = true
-    }
-    function finishOmarchyBackendReprobe() {
-        if (idleBackendProc.running || notifBackendProc.running) return
-        if (_omarchyBackendReprobePending) {
-            omarchyBackendProbeDebounce.restart()
-            return
-        }
-        scheduleOmarchyBackendRetry()
-    }
-    function omarchyBackendRetryNeeded() {
-        return (_idleOmarchyShellSystem && !_idleOmarchyShellBackend)
-            || (_notifOmarchyShellSystem && !_notifOmarchyShellBackend)
-    }
-    function scheduleOmarchyBackendRetry() {
-        if (!omarchyBackendRetryNeeded()) {
-            omarchyBackendRetryTimer.stop()
-            _omarchyBackendRetryIndex = 0
-            return
-        }
-        if (omarchyBackendConfirmTimer.running || omarchyBackendRetryTimer.running
-                || _omarchyBackendRetryIndex >= _omarchyBackendRetryDelays.length) return
-        omarchyBackendRetryTimer.interval = _omarchyBackendRetryDelays[_omarchyBackendRetryIndex]
-        _omarchyBackendRetryIndex++
-        omarchyBackendRetryTimer.restart()
-    }
-    function resetOmarchyBackendProbes() {
-        omarchyBackendRetryTimer.stop()
-        _omarchyBackendRetryIndex = 0
-        omarchyBackendProbeDebounce.restart()
-        omarchyBackendConfirmTimer.restart()
-    }
-    function parseNotificationsState(text) {
-        try {
-            var parsed = JSON.parse(String(text || "{}"))
-            notifSilenced = parsed && parsed.dnd === true
-        } catch (e) {
-            notifSilenced = false
-        }
-    }
     function refreshNotificationStatus() {
-        if (!_notifBackendChecked) return
-        if (_notifOmarchyShellSystem) {
-            notificationsStateFile.reload()
-            return
-        }
         if (!dndProc.running) dndProc.running = true
     }
     function refreshRecordingStatus() {
@@ -1303,122 +1223,22 @@ Item {
     }
 
     Process {
-        id: idleBackendProc
-        command: ["bash", "-c", "root=${OMARCHY_PATH:-/usr/share/omarchy}; [[ -f $root/shell/plugins/services/idle/manifest.json ]] || exit 2; command -v omarchy-shell >/dev/null 2>&1 && OMARCHY_PATH=$root omarchy-shell idle status >/dev/null 2>&1"]
-        running: true
-        onExited: (exitCode) => {
-            theme._idleOmarchyShellSystem = exitCode !== 2
-            theme._idleOmarchyShellBackend = exitCode === 0
-            theme._idleBackendChecked = true
-            theme.refreshIdleStatus()
-            theme.finishOmarchyBackendReprobe()
-        }
-    }
-
-    FileView {
-        id: idleStateFile
-        path: theme.idleStatePath
-        watchChanges: theme._idleOmarchyShellSystem
-        printErrors: false
-        onFileChanged: {
-            idleStateFile.reload()
-            theme.refreshRecordingStatus()
-        }
-        onLoaded: {
-            if (theme._idleOmarchyShellSystem) theme.stayAwake = true
-        }
-        onLoadFailed: {
-            if (theme._idleOmarchyShellSystem) theme.stayAwake = false
-        }
-    }
-
-    Process {
-        id: notifBackendProc
-        command: ["bash", "-c", "root=${OMARCHY_PATH:-/usr/share/omarchy}; [[ -f $root/shell/plugins/notifications/manifest.json ]] || exit 2; command -v omarchy-shell >/dev/null 2>&1 && OMARCHY_PATH=$root omarchy-shell notifications ping 2>/dev/null | grep -Fxq ok"]
-        running: true
-        onExited: (exitCode) => {
-            theme._notifOmarchyShellSystem = exitCode !== 2
-            theme._notifOmarchyShellBackend = exitCode === 0
-            theme._notifBackendChecked = true
-            theme.refreshNotificationStatus()
-            theme.finishOmarchyBackendReprobe()
-        }
-    }
-
-    FileView {
-        id: notificationsStateFile
-        path: theme.notificationsStatePath
-        watchChanges: theme._notifOmarchyShellSystem
-        printErrors: false
-        onFileChanged: notificationsStateFile.reload()
-        onLoaded: {
-            if (theme._notifOmarchyShellSystem) theme.parseNotificationsState(notificationsStateFile.text())
-        }
-        onLoadFailed: {
-            if (theme._notifOmarchyShellSystem) theme.notifSilenced = false
-        }
-    }
-
-    Timer {
-        id: omarchyBackendProbeDebounce
-        interval: 250
-        repeat: false
-        onTriggered: theme.reprobeOmarchyShellBackends()
-    }
-
-    Timer {
-        id: omarchyBackendRetryTimer
-        repeat: false
-        onTriggered: theme.reprobeOmarchyShellBackends()
-    }
-
-    Timer {
-        id: omarchyBackendConfirmTimer
-        interval: 2000
-        repeat: false
-        onTriggered: {
-            theme._omarchyBackendRetryIndex = Math.max(1, theme._omarchyBackendRetryIndex)
-            theme.reprobeOmarchyShellBackends()
-        }
-    }
-
-    FileView {
-        id: omarchyShellConfigFile
-        path: theme.omarchyShellConfigPath
-        watchChanges: true
-        printErrors: false
-        onFileChanged: {
-            omarchyShellConfigFile.reload()
-            theme.resetOmarchyBackendProbes()
-        }
-    }
-
-    Process {
-        id: idleProc
-        command: ["pgrep", "-x", "hypridle"]
-        running: false
-        onExited: (exitCode) => {
-            if (!theme._idleOmarchyShellSystem) theme.stayAwake = exitCode !== 0
-        }
-    }
-
-    Process {
         id: dndProc
-        command: ["bash", "-c", "command -v makoctl >/dev/null 2>&1 || exit 127; exec makoctl mode"]
+        command: ["bash", "-c", "swaync-client --skip-wait --get-dnd 2>/dev/null || makoctl mode 2>/dev/null"]
         running: false
         onExited: (exitCode) => {
-            if (exitCode !== 0 && !theme._notifOmarchyShellSystem) theme.notifSilenced = false
+            if (exitCode !== 0) theme.notifSilenced = false
         }
         stdout: StdioCollector {
             onStreamFinished: {
-                if (!theme._notifOmarchyShellSystem) theme.notifSilenced = this.text.indexOf("do-not-disturb") >= 0
+                theme.notifSilenced = this.text.trim() === "true" || this.text.indexOf("do-not-disturb") >= 0
             }
         }
     }
 
     Process {
         id: recordingPidProc
-        command: ["pgrep", "-o", "-f", "^gpu-screen-recorder"]
+        command: ["bash", "-c", "pgrep -u \"$(id -u)\" -o -f '^gpu-screen-recorder'"]
         running: false
         onExited: (exitCode) => {
             if (exitCode !== 0) theme.setScreenRecordingPid("")
@@ -1433,19 +1253,6 @@ Item {
                 theme.setScreenRecordingPid(parts[0] || "")
             }
         }
-    }
-
-    FileView {
-        id: screenRecordingStateFile
-        path: theme.screenRecordingStatePath
-        watchChanges: true
-        printErrors: false
-        onFileChanged: {
-            screenRecordingStateFile.reload()
-            theme.refreshRecordingStatus()
-        }
-        onLoaded: theme.refreshRecordingStatus()
-        onLoadFailed: theme.refreshRecordingStatus()
     }
 
     Process {
@@ -1473,7 +1280,7 @@ Item {
     }
 
     Timer {
-        interval: 45000
+        interval: 5000
         running: theme._statusPollingWanted
         repeat: true
         triggeredOnStart: true
@@ -1521,7 +1328,7 @@ Item {
     // battery presence (laptop) — drives the Battery indicator tile's visibility (shown only
     // where a battery exists, like Brightness uses hasBacklight). Direct UPower check, event-driven.
     readonly property bool hasBattery: UPower.displayDevice !== null && UPower.displayDevice.isLaptopBattery
-    // NetworkManager active (Omarchy 4.0) → the panel's iwctl scan/connect won't work,
+    // NetworkManager active means the panel's iwctl scan/connect won't work,
     // so it shows an "open nmtui" button instead of an empty list
     property bool useNM: false
     readonly property alias vpnStatus: vpnStatusService
@@ -1536,12 +1343,15 @@ Item {
         stdout: StdioCollector { onStreamFinished: theme.useNM = this.text.trim() === "1" }
     }
 
-    // ── wifi/bluetooth settings launchers (Omarchy way, via uwsm-app) ──
-    // iwd (Omarchy 3.8.x) → impala/bluetui through omarchy-launch-*; if NetworkManager
-    // is the active backend (Omarchy 4.0) → nmtui instead. Quattro removed the
-    // dedicated Bluetooth launcher; prefer a retained bluetui, then bluetoothctl.
-    readonly property string launchWifiCmd: "if systemctl is-active --quiet NetworkManager 2>/dev/null; then omarchy-launch-or-focus-tui nmtui; else omarchy-launch-wifi; fi"
-    readonly property string launchBtCmd:   "if command -v omarchy-launch-bluetooth >/dev/null 2>&1; then exec omarchy-launch-bluetooth; elif command -v omarchy-launch-or-focus-tui >/dev/null 2>&1; then if command -v bluetui >/dev/null 2>&1; then command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth >/dev/null 2>&1 || true; exec omarchy-launch-or-focus-tui bluetui; elif command -v bluetoothctl >/dev/null 2>&1; then command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth >/dev/null 2>&1 || true; exec omarchy-launch-or-focus-tui bluetoothctl; fi; fi; command -v notify-send >/dev/null 2>&1 && notify-send -a QS-Shell -u critical 'Bluetooth settings unavailable' 'No supported Bluetooth settings backend was found' || true; exit 0"
+    // ── wifi/bluetooth settings launchers ──
+    readonly property string launchWifiCmd: {
+        var launcher = decodeURIComponent(String(Qt.resolvedUrl("core/qs-panel-launch.sh")).replace(/^file:\/\//, ""))
+        return "exec bash '" + launcher.replace(/'/g, "'\\''") + "' network"
+    }
+    readonly property string launchBtCmd: {
+        var launcher = decodeURIComponent(String(Qt.resolvedUrl("core/qs-panel-launch.sh")).replace(/^file:\/\//, ""))
+        return "exec bash '" + launcher.replace(/'/g, "'\\''") + "' bluetooth"
+    }
     property bool modPower:      false   // default off (toggle in ControlPanel)
     property bool modBluetooth:  false   // default off (toggle in ControlPanel)
     property bool modBrightness: true
@@ -1575,7 +1385,7 @@ Item {
     // ── picker visual style (theme/wallpaper/screenshot/video pickers) ──
     property string pickerStyle: "tanzaku"   // "tanzaku", "hearthstone", "carousel"
     property string launcherLogoMode: "icon"     // "text" or "icon"
-    property string launcherLogoText: "hyprland"  // "omarchy", "hyprland", "arch", or "omacom"
+    property string launcherLogoText: "hyprland"
     property string launcherLogoIcon: "hyprland"  // see launcherLogoIconGlyph()
     property bool   weatherImperial: false   // false = °C / km·h, true = °F / mph
     property bool   clock12h:        true    // false = 24h, true = 12h (AM/PM)
@@ -1672,8 +1482,8 @@ Item {
         widgetSaveProc.running = true
     }
 
-    readonly property var launcherLogoTextOptions: ["omarchy", "hyprland", "arch", "omacom"]
-    readonly property var launcherLogoIconOptions: ["omarchy", "hyprland", "arch", "grid", "spark", "power", "dragon", "mark", "nix", "branch", "rebel"]
+    readonly property var launcherLogoTextOptions: ["hyprland", "arch", "omacom"]
+    readonly property var launcherLogoIconOptions: ["hyprland", "arch", "grid", "spark", "power", "dragon", "mark", "nix", "branch", "rebel"]
 
     function launcherLogoTextIndex(id) {
         for (var i = 0; i < launcherLogoTextOptions.length; i++)
@@ -1717,7 +1527,6 @@ Item {
         if (icon !== undefined && launcherLogoIconValid(icon)) launcherLogoIcon = icon
     }
     function launcherLogoLabel(id) {
-        if (id === "omarchy") return "Omarchy"
         if (id === "hyprland") return "Hyprland"
         if (id === "arch") return "Arch"
         if (id === "omacom") return "Omacom"
@@ -1729,10 +1538,9 @@ Item {
         if (id === "nix") return "Nix"
         if (id === "branch") return "Branch"
         if (id === "rebel") return "Rebel"
-        return "Omarchy"
+        return "Hyprland"
     }
     function launcherLogoIconGlyph(id) {
-        if (id === "omarchy") return String.fromCodePoint(0xE900)
         if (id === "hyprland") return ""
         if (id === "arch") return ""
         if (id === "grid") return ""
@@ -1743,19 +1551,17 @@ Item {
         if (id === "nix") return ""
         if (id === "branch") return ""
         if (id === "rebel") return ""
-        return String.fromCodePoint(0xE900)
+        return ""
     }
     function launcherLogoIconFont(id) {
-        return id === "omarchy" ? "omarchy" : mono
+        return mono
     }
     function launcherLogoIconSize(id) {
-        if (id === "omarchy") return 15
         if (id === "arch") return 17
         if (id === "dragon") return 16
         return 16
     }
     function launcherLogoIconXOffset(id) {
-        if (id === "omarchy") return 0.5
         if (id === "hyprland") return 0
         if (id === "arch") return 1
         if (id === "grid") return -1
@@ -1768,7 +1574,6 @@ Item {
         return 0
     }
     function launcherLogoIconYOffset(id) {
-        if (id === "omarchy") return 0
         if (id === "hyprland") return 0
         if (id === "arch") return 0
         if (id === "mark") return 0.5
@@ -1855,7 +1660,7 @@ Item {
                                 theme.launcherLogoText = parts[wsField + 19]
                             if (parts.length > wsField + 20 && theme.launcherLogoIconValid(parts[wsField + 20]))
                                 theme.launcherLogoIcon = parts[wsField + 20]
-                        } else if (lm === "omarchy" || lm === "hyprland") {
+                        } else if (theme.launcherLogoTextValid(lm)) {
                             // Legacy cache field from the first text-logo picker.
                             theme.launcherLogoMode = "text"
                             theme.launcherLogoText = lm
@@ -2422,30 +2227,6 @@ Item {
         }
     }
 
-    Process {
-        id: omarchyCurrentRootProbe
-        command: ["bash", "-c",
-            "state=\"$HOME/.local/state/omarchy/current\"; legacy=\"$HOME/.config/omarchy/current\"; " +
-            "if command -v omarchy-shell >/dev/null 2>&1 && [ -d \"$state\" ] && [ -d /usr/share/omarchy ]; then printf '%s\\t%s\\n' \"$state\" /usr/share/omarchy; " +
-            "elif [ -d \"$legacy\" ]; then printf '%s\\t%s\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; " +
-            "elif [ -f \"$HOME/.config/aether/theme/colors.toml\" ]; then printf '%s\\t%s\\taether\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; " +
-            "else printf '%s\\t%s\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; fi"]
-        running: true
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var parts = this.text.trim().split("\t")
-                var resolved = parts.length > 0 ? parts[0] : ""
-                var installRoot = parts.length > 1 ? parts[1] : ""
-                if (resolved) theme.omarchyCurrentRoot = resolved
-                if (installRoot) theme.omarchyInstallRoot = installRoot
-                theme.useAetherPalette = parts.length > 2 && parts[2] === "aether"
-                theme.omarchyCurrentRootResolved = true
-                currentThemeNameWatcher.reload()
-                theme.reloadCurrentThemeFiles()
-            }
-        }
-    }
-
     Timer {
         id: themeReloadDebounce
         interval: 40
@@ -2456,12 +2237,10 @@ Item {
         }
     }
 
-    // Omarchy writes theme.name immediately after the complete theme directory
-    // swap, before its slower application retint commands and final hooks.
     FileView {
         id: currentThemeNameWatcher
         path: theme.themeNamePath
-        watchChanges: theme.omarchyCurrentRootResolved
+        watchChanges: true
         printErrors: false
         onLoaded: {
             theme.setCurrentThemeName(currentThemeNameWatcher.text())
@@ -2487,8 +2266,8 @@ Item {
 
     FileView {
         id: aetherColorsWatcher
-        path: theme.useAetherPalette ? theme.colorsPath : ""
-        watchChanges: theme.useAetherPalette
+        path: theme.colorsPath
+        watchChanges: true
         printErrors: false
         onFileChanged: {
             reload()
@@ -2503,6 +2282,7 @@ Item {
         if (!p || !p.colors) return;
         Palette.apply(theme, Palette.mapKeys(p.colors));
         theme.lastAppliedName = p.name || "";
+        theme.setCurrentThemeName(p.name || "");
     }
 
     function ipcApplyLauncher(payload) {

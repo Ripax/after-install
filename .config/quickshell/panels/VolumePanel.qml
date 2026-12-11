@@ -14,7 +14,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-volume"
+    WlrLayershell.namespace: "qs-volume"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
@@ -71,14 +71,11 @@ PanelWindow {
     property bool   audioErrorNotified: false
 
     readonly property string outputMuteCommand:
-        "(command -v omarchy-swayosd-client >/dev/null 2>&1 && omarchy-swayosd-client --output-volume mute-toggle) || " +
         "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle || " +
         "pamixer -t"
 
     readonly property string micMuteCommand:
-        "if command -v omarchy-audio-input-mute >/dev/null 2>&1; then " +
-        "omarchy-audio-input-mute; " +
-        "else wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle || pamixer --default-source -t; fi"
+        "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle || pamixer --default-source -t"
 
     function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
     function run(cmd, refreshAfter) {

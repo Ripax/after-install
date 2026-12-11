@@ -899,9 +899,8 @@ Item {
         lastNet7 = netMode7
     }
 
-    // Omarchy pushed an update (UpdateWidget's 6h poll flipped to available)
-    readonly property bool upd7: theme.omarchyUpdateAvail === true
-    onUpd7Changed: if (armed7 && upd7) pushText("UPDATE READY", "OMARCHY", 1, "long")
+    readonly property bool upd7: (theme.archUpdates || []).length > 0
+    onUpd7Changed: if (armed7 && upd7) pushText("UPDATE READY", "PACKAGES", 1, "long")
 
     // do-not-disturb toggled
     readonly property bool dnd7: theme.notifSilenced === true

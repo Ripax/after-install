@@ -59,7 +59,7 @@ Item {
 
     Process {
         id: toggleProc
-        command: ["bash", "-c", "omarchy-capture-screenrecording --stop-recording"]
+        command: ["bash", "-c", "pid=$1; [[ $pid =~ ^[0-9]+$ && -O /proc/$pid ]] || exit 1; [[ $(< /proc/$pid/comm) == gpu-screen-reco ]] || exit 1; mapfile -d '' -t args < /proc/$pid/cmdline; for arg in \"${args[@]}\"; do if [[ $arg == -r || $arg == -r=* ]]; then notify-send 'Recording not stopped' 'Replay mode must be stopped using its own controls.'; exit 1; fi; done; kill -INT -- \"$pid\"", "recording", rootMod.root._screenRecordingPid]
         onExited: root.refreshRecordingStatus()
     }
 
