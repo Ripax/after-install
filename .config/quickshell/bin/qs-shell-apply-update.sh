@@ -807,7 +807,7 @@ smoke_integrated_bar() {
   local root="$1" smoke wrapper out err qs_bin smoke_timeout smoke_platform detail
 
   [ -f "$root/VariantRoot.qml" ] || fail "Integrated payload is missing VariantRoot."
-  [ ! -e "$root/variants/V2" ] || fail "Integrated payload contains the removed V2 bundle."
+  [ ! -e "$root/variants" ] || fail "Integrated payload contains unsupported variant bundles."
   [ -x "$root/core/qs-system-update.sh" ] || \
     fail "Integrated payload is missing the executable system-update adapter."
   qs_bin="${QS_SHELL_QUICKSHELL_BIN:-}"

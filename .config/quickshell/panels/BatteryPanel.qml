@@ -176,7 +176,7 @@ PanelWindow {
                 MouseArea {
                     id: btopMa
                     anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { root.batteryVisible = false; btopRunner.running = false; btopRunner.running = true }
+                    onClicked: { root.batteryVisible = false; if (!btopRunner.running) btopRunner.running = true }
                 }
             }
         }
@@ -212,5 +212,8 @@ PanelWindow {
         onTriggered: batPanel.refreshBatteryData()
     }
 
-    Process { id: btopRunner; command: ["bash", "-c", "omarchy-launch-floating-terminal-with-presentation 'btop'"] }
+    Process {
+        id: btopRunner
+        command: ["bash", decodeURIComponent(String(Qt.resolvedUrl("../core/qs-panel-launch.sh")).replace(/^file:\/\//, "")), "btop"]
+    }
 }

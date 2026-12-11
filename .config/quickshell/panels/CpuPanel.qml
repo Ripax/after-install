@@ -223,8 +223,7 @@ PanelWindow {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         root.cpuVisible = false;
-                        btopRunner.running = false;
-                        btopRunner.running = true;
+                        if (!btopRunner.running) btopRunner.running = true;
                     }
                 }
             }
@@ -265,7 +264,7 @@ PanelWindow {
 
     Process {
         id: btopRunner
-        command: ["bash", "-c", "omarchy-launch-floating-terminal-with-presentation 'btop'"]
+        command: ["bash", decodeURIComponent(String(Qt.resolvedUrl("../core/qs-panel-launch.sh")).replace(/^file:\/\//, "")), "btop"]
     }
 
     // refresh live while the panel is open

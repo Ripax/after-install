@@ -527,8 +527,7 @@ PanelWindow {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         root.volVisible = false
-                        audioRunner.running = false
-                        audioRunner.running = true
+                        if (!audioRunner.running) audioRunner.running = true
                     }
                 }
             }
@@ -553,7 +552,10 @@ PanelWindow {
             volPanel.refreshMicState(code === 0)
         }
     }
-    Process { id: audioRunner;   command: ["bash", "-c", "omarchy-launch-audio"] }
+    Process {
+        id: audioRunner
+        command: ["bash", decodeURIComponent(String(Qt.resolvedUrl("../core/qs-panel-launch.sh")).replace(/^file:\/\//, "")), "audio"]
+    }
     Process {
         id: actProc
         property bool refreshAfterExit: false
