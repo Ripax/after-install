@@ -204,6 +204,14 @@ PanelWindow {
             // ── POWER (collapsed sub-menu; nothing destructive pre-shown) ──
             Tile {
                 width: parent.width
+                label: "Settings"
+                onActivated: {
+                    root.controlVisible = false
+                    if (root.variantHost) root.variantHost.openSettings()
+                }
+            }
+            Tile {
+                width: parent.width
                 label: ctrlPanel.powerOpen ? "Power  ▾" : "Power  ▸"
                 accent: root.seal
                 onActivated: ctrlPanel.powerOpen = !ctrlPanel.powerOpen

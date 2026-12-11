@@ -286,6 +286,14 @@ PanelWindow {
             Rectangle { width: parent.width; height: 1; color: root.sep }
 
             // ── ACTIONS ──
+            Tile {
+                width: parent.width
+                label: "Settings"
+                onActivated: {
+                    root.controlVisible = false
+                    if (root.variantHost) root.variantHost.openSettings()
+                }
+            }
             UiText {
                 text: "ACTIONS"
                 color: root.sumiHi; font.family: root.mono; font.pixelSize: 10; font.letterSpacing: 1

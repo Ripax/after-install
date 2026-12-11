@@ -13,8 +13,9 @@ Item {
     property string omarchyCurrentRoot: Quickshell.env("HOME") + "/.config/omarchy/current"
     property string omarchyInstallRoot: Quickshell.env("HOME") + "/.local/share/omarchy"
     property bool omarchyCurrentRootResolved: false
+    property bool useAetherPalette: false
     readonly property string themeNamePath: omarchyCurrentRoot + "/theme.name"
-    readonly property string colorsPath: omarchyCurrentRoot + "/theme/colors.toml"
+    readonly property string colorsPath: useAetherPalette ? Quickshell.env("HOME") + "/.config/aether/theme/colors.toml" : omarchyCurrentRoot + "/theme/colors.toml"
     readonly property string currentBackgroundPath: omarchyCurrentRoot + "/background"
     readonly property string currentBackgroundsPath: omarchyCurrentRoot + "/theme/backgrounds"
     readonly property string picturesWallpapersPath: Quickshell.env("HOME") + "/Pictures/wallpapers"
@@ -2274,6 +2275,7 @@ Item {
     onBarColorChanged:         if (_widgetsLoaded) saveWidgets()
     onWidgetIconsForegroundChanged: if (_widgetsLoaded) saveWidgets()
     onBarTemperatureSourceChanged: if (_widgetsLoaded) saveWidgets()
+    onBarOpacityChanged:       if (_widgetsLoaded) saveWidgets()
 
     function saveWidgets() {
         var line = (modMemory    ? "1" : "0") + " "
@@ -2317,7 +2319,8 @@ Item {
                  + mprisBarStyle + " "                                  // +41 now-playing bar presentation
                  + barShellStyle + " "                                  // +42 outer bar shell
                  + (barBorderEnabled ? "1" : "0") + " "                 // +43 outer bar border
-                 + (panelTooltipBorderEnabled ? "1" : "0")              // +44 panel + tooltip outer border
+                 + (panelTooltipBorderEnabled ? "1" : "0") + " "        // +44 panel + tooltip outer border
+                 + barOpacity.toFixed(2)
         widgetSaveProc.command = ["bash", "-c",
             "echo '" + line + "' > '" + widgetsCachePath + "'"]
         widgetSaveProc.running = false
@@ -2538,6 +2541,8 @@ Item {
                         theme.barBorderEnabled = parts[wsField + 43] !== "0"
                     if (parts.length > wsField + 44)
                         theme.panelTooltipBorderEnabled = parts[wsField + 44] !== "0"
+                    if (parts.length > wsField + 45 && isFinite(Number(parts[wsField + 45])))
+                        theme.barOpacity = Math.max(0, Math.min(1, Number(parts[wsField + 45])))
                 }
                 theme._widgetsLoaded = true
             }
@@ -3133,6 +3138,7 @@ Item {
             "state=\"$HOME/.local/state/omarchy/current\"; legacy=\"$HOME/.config/omarchy/current\"; " +
             "if command -v omarchy-shell >/dev/null 2>&1 && [ -d \"$state\" ] && [ -d /usr/share/omarchy ]; then printf '%s\\t%s\\n' \"$state\" /usr/share/omarchy; " +
             "elif [ -d \"$legacy\" ]; then printf '%s\\t%s\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; " +
+            "elif [ -f \"$HOME/.config/aether/theme/colors.toml\" ]; then printf '%s\\t%s\\taether\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; " +
             "else printf '%s\\t%s\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; fi"]
         running: true
         stdout: StdioCollector {
@@ -3142,6 +3148,7 @@ Item {
                 var installRoot = parts.length > 1 ? parts[1] : ""
                 if (resolved) theme.omarchyCurrentRoot = resolved
                 if (installRoot) theme.omarchyInstallRoot = installRoot
+                theme.useAetherPalette = parts.length > 2 && parts[2] === "aether"
                 theme.omarchyCurrentRootResolved = true
                 currentThemeNameWatcher.reload()
                 theme.reloadCurrentThemeFiles()
@@ -3185,6 +3192,17 @@ Item {
             onStreamFinished: {
                 Palette.apply(theme, Palette.parse(this.text));
             }
+        }
+    }
+
+    FileView {
+        id: aetherColorsWatcher
+        path: theme.useAetherPalette ? theme.colorsPath : ""
+        watchChanges: theme.useAetherPalette
+        printErrors: false
+        onFileChanged: {
+            reload()
+            theme.reloadCurrentThemeFiles()
         }
     }
 

@@ -14,8 +14,9 @@ Item {
     property string omarchyCurrentRoot: Quickshell.env("HOME") + "/.config/omarchy/current"
     property string omarchyInstallRoot: Quickshell.env("HOME") + "/.local/share/omarchy"
     property bool omarchyCurrentRootResolved: false
+    property bool useAetherPalette: false
     readonly property string themeNamePath: omarchyCurrentRoot + "/theme.name"
-    readonly property string colorsPath: omarchyCurrentRoot + "/theme/colors.toml"
+    readonly property string colorsPath: useAetherPalette ? Quickshell.env("HOME") + "/.config/aether/theme/colors.toml" : omarchyCurrentRoot + "/theme/colors.toml"
     readonly property string currentBackgroundPath: omarchyCurrentRoot + "/background"
     readonly property string currentBackgroundsPath: omarchyCurrentRoot + "/theme/backgrounds"
     readonly property string picturesWallpapersPath: Quickshell.env("HOME") + "/Pictures/wallpapers"
@@ -60,7 +61,7 @@ Item {
         ink.g * 0.88 + paper.g * 0.12,
         ink.b * 0.88 + paper.b * 0.12,
         1.0)
-    property string barColor: "color01"
+    property string barColor: "color03"
     readonly property bool barColorIsAccent: barColor === "accent"
     // Compatibility alias for older local code/reviews that still use the
     // previous boolean name.
@@ -126,8 +127,8 @@ Item {
     readonly property string mono:  "JetBrainsMono Nerd Font"
 
     // ── transparency knobs (0.0 = fully transparent, 1.0 = opaque) ──
-    property real barOpacity:  0.94   // große Insel / Split-Sektionen
-    property real pillOpacity: 0.18   // einzelne Widget-Pillen (workspace, mem, cpu, …)
+    property real barOpacity:  0.97   // große Insel / Split-Sektionen
+    property real pillOpacity: 0.14   // einzelne Widget-Pillen (workspace, mem, cpu, …)
 
     readonly property color bg:     Qt.rgba(paper.r, paper.g, paper.b, barOpacity)
     // bar island/section bg ONLY (NOT the shared bg -> panels keep their opacity): Frost
@@ -274,11 +275,11 @@ Item {
     }
 
     function resetCompactDisplayModes() {
-        var changed = compactNetwork || compactBattery || compactBrightness || compactCpu
+        var changed = !compactNetwork || compactBattery || compactBrightness || compactCpu
                    || compactMemory || compactVolume || compactBluetooth || compactPower
                    || compactMpris
         _compactResetting = true
-        compactNetwork = false
+        compactNetwork = true
         compactBattery = false
         compactBrightness = false
         compactCpu = false
@@ -498,7 +499,7 @@ Item {
     // border on/off and shadow on/off are INDEPENDENT (4 combos possible).
     property bool styleBorder:      true    // pill/card 1px border on/off
     property bool styleShadow:      false   // box-shadow on/off
-    property bool styleFrost:       false   // lower bar-island opacity; theme blur may show through
+    property bool styleFrost:       true    // lower bar-island opacity; theme blur may show through
     property bool styleRadiusSmall: false   // radius 12 ⇄ 6
     property bool styleHeightMin:   false   // inner pill 24 ⇄ 20 (slot stays 28)
     readonly property int   pillRadius:   styleRadiusSmall ? 6 : 12
@@ -1153,8 +1154,8 @@ Item {
 
     // ── module enable flags (controlled by ControlPanel) ──
     property bool modStatus:     true
-    property bool modMemory:     true
-    property bool modCpu:        true
+    property bool modMemory:     false
+    property bool modCpu:        false
     property bool modVolume:     true
     property bool modWeather:    true
     property bool modNetwork:    true
@@ -1545,13 +1546,11 @@ Item {
     property bool modBluetooth:  false   // default off (toggle in ControlPanel)
     property bool modBrightness: true
     property bool modMedia:      true
-    property bool modQuick:      true       // G10 group pill (idle-inhibitor · media · theme)
+    property bool modQuick:      false      // G10 group pill (idle-inhibitor · media · theme)
     property bool modMpris:      true    // G9 now-playing / mpris pill
     property bool modClaude:     false   // default off (toggle in ControlPanel)
 
-    // Per-widget compact display modes. Defaults are full-width for backwards
-    // compatibility; ControlPanel toggles persist these below.
-    property bool compactNetwork:    false
+    property bool compactNetwork:    true
     property bool compactBattery:    false
     property bool compactBrightness: false
     property bool compactCpu:        false
@@ -1566,20 +1565,20 @@ Item {
     property bool hasBacklight:  false
 
     // ── workspace display mode ──
-    property string workspaceMode: "10"   // "10", "5", "active"
+    property string workspaceMode: "5"   // "10", "5", "active"
     // ── workspace display style (orthogonal to mode; persisted) ──
-    property string workspaceStyle: "default"   // "default", "numbers", "magic"
+    property string workspaceStyle: "magic"   // "default", "numbers", "magic"
 
     // ── bar screen position (persisted) ──
     property string barPosition: "top"   // "top" or "bottom"
 
     // ── picker visual style (theme/wallpaper/screenshot/video pickers) ──
     property string pickerStyle: "tanzaku"   // "tanzaku", "hearthstone", "carousel"
-    property string launcherLogoMode: "text"     // "text" or "icon"
-    property string launcherLogoText: "omarchy"  // "omarchy", "hyprland", "arch", or "omacom"
-    property string launcherLogoIcon: "omarchy"  // see launcherLogoIconGlyph()
+    property string launcherLogoMode: "icon"     // "text" or "icon"
+    property string launcherLogoText: "hyprland"  // "omarchy", "hyprland", "arch", or "omacom"
+    property string launcherLogoIcon: "hyprland"  // see launcherLogoIconGlyph()
     property bool   weatherImperial: false   // false = °C / km·h, true = °F / mph
-    property bool   clock12h:        false   // false = 24h, true = 12h (AM/PM)
+    property bool   clock12h:        true    // false = 24h, true = 12h (AM/PM)
 
     // ── widget/workspace state persistence ──
     readonly property string widgetsCachePath: Quickshell.env("HOME") + "/.cache/quickshell_widgets"
@@ -1623,6 +1622,8 @@ Item {
     onStyleRadiusSmallChanged: if (_widgetsLoaded) saveWidgets()
     onWorkspaceStyleChanged:   if (_widgetsLoaded) saveWidgets()
     onBarPositionChanged:      if (_widgetsLoaded) saveWidgets()
+    onBarOpacityChanged:       if (_widgetsLoaded) saveWidgets()
+    onPillOpacityChanged:      if (_widgetsLoaded) saveWidgets()
 
     function saveWidgets() {
         var line = (modMemory    ? "1" : "0") + " "
@@ -1662,7 +1663,9 @@ Item {
                  + (compactBluetooth  ? "1" : "0") + " "  // +29
                  + (compactPower      ? "1" : "0") + " "  // +30
                  + (archBadgeShell    ? "1" : "0") + " "  // +31 updater shell badge
-                 + (compactMpris      ? "1" : "0")        // +32 V2 FULL / muse presentation
+                 + (compactMpris      ? "1" : "0") + " " // +32 V2 FULL / muse presentation
+                 + barOpacity.toFixed(2) + " "
+                 + pillOpacity.toFixed(2)
         widgetSaveProc.command = ["bash", "-c",
             "echo '" + line + "' > '" + widgetsCachePath + "'"]
         widgetSaveProc.running = false
@@ -1870,6 +1873,10 @@ Item {
                     if (parts.length > wsField + 30) theme.compactPower      = parts[wsField + 30] === "1"
                     if (parts.length > wsField + 31) theme.archBadgeShell    = parts[wsField + 31] !== "0"
                     if (parts.length > wsField + 32) theme.compactMpris      = parts[wsField + 32] === "1"
+                    if (parts.length > wsField + 33 && isFinite(Number(parts[wsField + 33])))
+                        theme.barOpacity = Math.max(0, Math.min(1, Number(parts[wsField + 33])))
+                    if (parts.length > wsField + 34 && isFinite(Number(parts[wsField + 34])))
+                        theme.pillOpacity = Math.max(0, Math.min(1, Number(parts[wsField + 34])))
                 }
                 theme._widgetsLoaded = true
             }
@@ -2421,6 +2428,7 @@ Item {
             "state=\"$HOME/.local/state/omarchy/current\"; legacy=\"$HOME/.config/omarchy/current\"; " +
             "if command -v omarchy-shell >/dev/null 2>&1 && [ -d \"$state\" ] && [ -d /usr/share/omarchy ]; then printf '%s\\t%s\\n' \"$state\" /usr/share/omarchy; " +
             "elif [ -d \"$legacy\" ]; then printf '%s\\t%s\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; " +
+            "elif [ -f \"$HOME/.config/aether/theme/colors.toml\" ]; then printf '%s\\t%s\\taether\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; " +
             "else printf '%s\\t%s\\n' \"$legacy\" \"$HOME/.local/share/omarchy\"; fi"]
         running: true
         stdout: StdioCollector {
@@ -2430,6 +2438,7 @@ Item {
                 var installRoot = parts.length > 1 ? parts[1] : ""
                 if (resolved) theme.omarchyCurrentRoot = resolved
                 if (installRoot) theme.omarchyInstallRoot = installRoot
+                theme.useAetherPalette = parts.length > 2 && parts[2] === "aether"
                 theme.omarchyCurrentRootResolved = true
                 currentThemeNameWatcher.reload()
                 theme.reloadCurrentThemeFiles()
@@ -2473,6 +2482,17 @@ Item {
             onStreamFinished: {
                 Palette.apply(theme, Palette.parse(this.text));
             }
+        }
+    }
+
+    FileView {
+        id: aetherColorsWatcher
+        path: theme.useAetherPalette ? theme.colorsPath : ""
+        watchChanges: theme.useAetherPalette
+        printErrors: false
+        onFileChanged: {
+            reload()
+            theme.reloadCurrentThemeFiles()
         }
     }
 

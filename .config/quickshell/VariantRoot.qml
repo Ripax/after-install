@@ -19,6 +19,7 @@ Item {
 
     required property var variantHost
     readonly property string variantId: "v1"
+    readonly property alias settingsTheme: theme
     readonly property bool ready: lifecycleReady()
 
     width: 0

@@ -1,8 +1,31 @@
 function nameForPath(path) {
   return String(path || "").split("/").pop().replace(/\.[^/.]+$/, "")
 }
+function fileUrl(path) {
+  return path ? "file://" + String(path).split("/").map(encodeURIComponent).join("/") : ""
+}
 function labelForPath(path) {
   return nameForPath(path).replace(/[-_]+/g, " ").replace(/\b\w/g, function(m) { return m.toUpperCase() })
+}
+function preparePresetsCommand(home, root) {
+  var themes = home + (root.useAetherPalette ? "/.config/aether/themes" : "/.config/omarchy/themes")
+  var args = ["python3", home + "/.config/quickshell/services/wallpaper-theme.py", "prepare-presets",
+              root.omarchyCurrentRoot + "/theme", home + "/.config/aether/theme", themes,
+              root.currentBackgroundPath].concat(root.wallpaperSourcePaths || [])
+  return args.map(function(value) { return "'" + String(value).replace(/'/g, "'\\''") + "'" }).join(" ")
+}
+function paletteForText(text) {
+  var colors = {}, result = [], lines = String(text || "").split("\n")
+  for (var index = 0; index < lines.length; index++) {
+    var match = lines[index].match(/^\s*([A-Za-z0-9_]+)\s*=\s*"(#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?)"/)
+    if (match) colors[match[1]] = match[2]
+  }
+  var names = ["red", "green", "yellow", "blue", "magenta", "cyan"]
+  for (var colorIndex = 0; colorIndex < names.length; colorIndex++) {
+    var color = colors["color" + (colorIndex + 1)] || colors[names[colorIndex]]
+    if (color) result.push(color)
+  }
+  return result
 }
 function loadRows(rows) {
   var images = [], seen = {}, paths = String(rows || "").split("\n")

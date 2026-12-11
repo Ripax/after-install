@@ -229,9 +229,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.vpnStatus.connected
                 text: "\uE32A"
-                color: root.vpnStatus.checking
-                    ? root.sumiHi
-                    : (root.vpnStatus.reachable ? root.green : root.seal)
+                color: root.seal
                 font.pixelSize: 14
                 font.weight: Font.Medium
                 fill: 1

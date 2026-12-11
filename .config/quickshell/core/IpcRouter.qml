@@ -98,6 +98,17 @@ Item {
     }
 
     IpcHandler {
+        target: "settings"
+        function open(): void { router.variantHost.openSettings() }
+        function close(): void {
+            if (router.variantHost.settingsWindow) router.variantHost.settingsWindow.close()
+        }
+        function toggle(): void {
+            if (router.variantHost.settingsWindow) router.variantHost.settingsWindow.toggle()
+        }
+    }
+
+    IpcHandler {
         target: "omarchy.system-update"
         function refresh(): void { router.systemRefresh() }
     }

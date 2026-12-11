@@ -186,8 +186,8 @@ PanelWindow {
     }
     // reset the 3 region models back to the default group order
     function resetOrder() {
-        var dL = ["G1","G2","G3","G4","G5","G6","G7"]
-        var dR = ["G9","G10","G11","G14","G12","G13","G15"]
+        var dL = ["G1","G2","G15","G4","G5","G14","G7"]
+        var dR = ["G9","G10","G6","G11","G12","G13","G3"]
         for (var i = 0; i < dL.length; i++) leftModel.setProperty(i, "gid", dL[i])
         centerModel.setProperty(0, "gid", "G8")
         for (var j = 0; j < dR.length; j++) rightModel.setProperty(j, "gid", dR[j])
@@ -212,7 +212,8 @@ PanelWindow {
             barSlot.root.barAnim  = 0
         },
         defaultLayout: function () {
-            barSlot.layoutController.mergeAll()
+            island.applySplits("011111|110011|11")
+            barSlot.root.barAnim = 0
             barSlot.resetOrder()
         },
         applySplits: function (serialized) { island.applySplits(serialized) },
@@ -657,9 +658,9 @@ PanelWindow {
         }
 
         // ── split state (positional, per within-region gap) ──
-        property var leftSplits:  [false, false, false, false, false, false]   // gaps in leftModel
-        property var rightSplits: [false, false, false, false, false, false]   // gaps in rightModel
-        property var boundarySplits: [false, false]   // [left↔center, center↔right]
+        property var leftSplits:  [false, true, true, true, true, true]   // gaps in leftModel
+        property var rightSplits: [true, true, false, false, true, true]   // gaps in rightModel
+        property var boundarySplits: [true, true]   // [left↔center, center↔right]
 
         readonly property real lcBoundaryX: leftRowItem.x + leftRowItem.width + 9    // just right of Claude
         readonly property real crBoundaryX: rightRowItem.x - 9                       // just left of Mpris
@@ -871,16 +872,16 @@ PanelWindow {
         // ── region models (physical L→R order) ──
         ListModel {
             id: leftModel
-            ListElement { gid: "G1" } ListElement { gid: "G2" } ListElement { gid: "G3" }
-            ListElement { gid: "G4" } ListElement { gid: "G5" } ListElement { gid: "G6" }
+            ListElement { gid: "G1" } ListElement { gid: "G2" } ListElement { gid: "G15" }
+            ListElement { gid: "G4" } ListElement { gid: "G5" } ListElement { gid: "G14" }
             ListElement { gid: "G7" }
         }
         ListModel { id: centerModel; ListElement { gid: "G8" } }
         ListModel {
             id: rightModel
-            ListElement { gid: "G9" }  ListElement { gid: "G10" } ListElement { gid: "G11" }
-            ListElement { gid: "G14" } ListElement { gid: "G12" } ListElement { gid: "G13" }
-            ListElement { gid: "G15" }
+            ListElement { gid: "G9" }  ListElement { gid: "G10" } ListElement { gid: "G6" }
+            ListElement { gid: "G11" } ListElement { gid: "G12" } ListElement { gid: "G13" }
+            ListElement { gid: "G3" }
         }
 
         SlotRow {

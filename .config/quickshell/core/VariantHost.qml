@@ -6,6 +6,11 @@ Item {
     required property var stateService
     required property url v1Source
     required property url v2Source
+    property var settingsWindow: null
+
+    function openSettings() {
+        if (settingsWindow) settingsWindow.open()
+    }
 
     readonly property var activeItem: variantLoader.item
     readonly property bool ready: phase === "active"

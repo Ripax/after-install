@@ -38,6 +38,21 @@ PanelWindow {
     property string loadedMode:   ""
     property int  thumbEpoch:      0
     property string readyThumbUrl: ""
+    property string themeApplyError: ""
+    property var selectedPalette: []
+    readonly property string selectedPalettePath: panel.visible && panel.isThemeMode && panel.imageArray[panel.selectedIndex] && panel.imageArray[panel.selectedIndex].dir
+        ? panel.imageArray[panel.selectedIndex].dir + "/colors.toml" : ""
+    onSelectedPalettePathChanged: selectedPalette = []
+
+    FileView {
+        id: selectedPaletteFile
+        path: panel.selectedPalettePath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: panel.selectedPalette = Model.paletteForText(selectedPaletteFile.text())
+        onLoadFailed: panel.selectedPalette = []
+    }
 
     property var    wallpaperImageArray: []
     property int    wallpaperSelectedIndex: 0
@@ -110,6 +125,7 @@ PanelWindow {
     function syncOpen() {
         var mode = panel.modeKey()
         if (root.imagePickerVisible && active) {
+            themeApplyError = ""
             panel.onlineSearchOpened = false
             if (panel.loadedMode !== mode) {
                 panel.saveModeState()
@@ -165,6 +181,7 @@ PanelWindow {
                 cacheProc.running = false; cacheProc.running = true
                 // live refresh — tee the output into the cache for next time
                 var cmd = panel.buildScanCmd(mode)
+                if (mode === "theme") cmd[2] = Model.preparePresetsCommand(Quickshell.env("HOME"), root) + "; " + cmd[2]
                 cmd[2] = cmd[2] + " | tee " + panel.shq(panel.scanCachePathFor(mode))
                 scanProc.requestMode = mode
                 scanProc.command = cmd
@@ -193,15 +210,17 @@ PanelWindow {
                 "HASHCACHE=$HOME/.cache/quickshell-img-thumb-hashes.tsv; touch \"$HASHCACHE\";",
                 "hash_for() { local s=\"$1\" r m key h tmp; r=$(readlink -f \"$s\" 2>/dev/null || printf '%s' \"$s\"); m=$(stat -Lc '%s:%Y:%Z' \"$s\" 2>/dev/null) || return 1; key=\"$r|$m\"; h=$(awk -F '\\t' -v k=\"$key\" '$1 == k { v=$2 } END { print v }' \"$HASHCACHE\" 2>/dev/null); if [ -z \"$h\" ]; then h=$(sha256sum \"$s\" 2>/dev/null | cut -d' ' -f1); [ -n \"$h\" ] || return 1; tmp=\"$HASHCACHE.$$\"; { awk -F '\\t' -v k=\"$key\" '$1 != k' \"$HASHCACHE\" 2>/dev/null; printf '%s\\t%s\\n' \"$key\" \"$h\"; } > \"$tmp\" && mv -f \"$tmp\" \"$HASHCACHE\"; fi; printf '%s' \"$h\"; };",
                 "thumb_for() { local s=\"$1\" k; k=$(hash_for \"$s\") || return 1; printf '%s/%s-512.jpg' \"$D\" \"$k\"; };",
-                "for d in ~/.local/share/omarchy/themes/* ~/.config/omarchy/themes/*; do",
+                "declare -A seenThemes;",
+                "for d in ~/.config/aether/themes/* ~/.config/omarchy/themes/* ~/.local/share/omarchy/themes/*; do",
                 "  [ -d \"$d\" ] || continue;",
                 "  name=$(basename \"$d\");",
                 "  prev=\"\";",
                 "  for c in \"$d\"/preview.png \"$d\"/preview.jpg \"$d\"/preview.jpeg; do [ -f \"$c\" ] && { prev=\"$c\"; break; }; done;",
-                "  if [ -z \"$prev\" ]; then bgs=(\"$d\"/backgrounds/*.jpg \"$d\"/backgrounds/*.jpeg \"$d\"/backgrounds/*.png \"$d\"/backgrounds/*.webp); prev=\"${bgs[0]}\"; fi;",
+                "  if [ -z \"$prev\" ]; then bgs=(\"$d\"/backgrounds/*.jpg \"$d\"/backgrounds/*.jpeg \"$d\"/backgrounds/*.png \"$d\"/backgrounds/*.webp \"$d\"/backgrounds/*.bmp \"$d\"/backgrounds/*.gif); prev=\"${bgs[0]}\"; fi;",
                 "  [ -z \"$prev\" ] && continue;",
+                "  [ -n \"${seenThemes[$name]+x}\" ] && continue; seenThemes[$name]=1;",
                 "  ext=\"${prev##*.}\"; link=\"$CACHE/$name.$ext\";",
-                "  [ -L \"$link\" ] || ln -sf \"$prev\" \"$link\";",
+                "  ln -sfn \"$prev\" \"$link\";",
                 "  thumb=$(thumb_for \"$link\") || continue;",
                 "  printf '%s\\t%s\\t%s\\n' \"$link\" \"$thumb\" \"$d\";",
                 "done | sort -u"
@@ -219,21 +238,48 @@ PanelWindow {
         }
     }
 
-    Process { id: applyThemeProc; command: [] }
-    Process { id: applyBgProc;    command: [] }
+    Process {
+        id: applyThemeProc
+        command: []
+        stdout: StdioCollector { id: applyThemeOutput; waitForEnd: true }
+        stderr: StdioCollector { id: applyThemeError; waitForEnd: true }
+        onExited: function(code) {
+            if (code !== 0) {
+                panel.themeApplyError = applyThemeError.text.trim() || "Theme application failed."
+                return
+            }
+            root.ipcApplyTheme(applyThemeOutput.text)
+            root.imagePickerVisible = false
+        }
+    }
+    Process {
+        id: applyBgProc
+        command: []
+        stderr: StdioCollector { id: applyBgError; waitForEnd: true }
+        onExited: function(code) {
+            if (code !== 0) {
+                panel.themeApplyError = applyBgError.text.trim() || "Wallpaper application failed."
+                return
+            }
+            if (root.imagePickerVisible && panel.active && !panel.isThemeMode)
+                root.imagePickerVisible = false
+        }
+    }
 
     function applySelected() {
-        if (!imagesLoaded || imageArray.length === 0) return
+        if (!imagesLoaded || imageArray.length === 0 || applyBgProc.running || applyThemeProc.running) return
         var path = imageArray[selectedIndex].filePath; if (!path) return
         if (isThemeMode) {
-            var name = Model.nameForPath(path)
-            applyThemeProc.command = ["env", "OMARCHY_PATH=" + root.omarchyInstallRoot, "omarchy-theme-set", name]
-            applyThemeProc.running = false; applyThemeProc.running = true
+            if (applyThemeProc.running || !imageArray[selectedIndex].dir) return
+            panel.themeApplyError = ""
+            applyThemeProc.command = ["python3", Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py", "apply-picker", imageArray[selectedIndex].dir, root.omarchyInstallRoot, path]
+            applyThemeProc.running = true
+            return
         } else {
-            applyBgProc.command = ["bash", "-c", "omarchy-theme-bg-set '" + path.replace(/'/g, "'\\''") + "'"]
-            applyBgProc.running = false; applyBgProc.running = true
+            panel.themeApplyError = ""
+            applyBgProc.command = ["python3", Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py", "apply-wallpaper", path, root.omarchyInstallRoot]
+            applyBgProc.running = true
         }
-        root.imagePickerVisible = false
     }
 
     function selectAdjacent(dir) {
@@ -274,7 +320,7 @@ PanelWindow {
     property string _lastScan: ""
     function thumbUrlFor(img) {
         if (!img || !img.thumbnailPath || img.thumbnailPath === img.filePath) return ""
-        return "file://" + img.thumbnailPath
+        return Model.fileUrl(img.thumbnailPath)
     }
     function scanHasOriginalThumbs(text) {
         var rows = String(text || "").split("\n")
@@ -304,7 +350,7 @@ PanelWindow {
         panel.selectedIndex = Model.indexForSelectedImage(images, panel.currentImage)
         panel.imagesLoaded  = images.length > 0; panel.scanDone = true
         panel.saveModeState()
-        if (!fromCache && images.length === 0 && !panel.onlineSearchOpened) {
+        if (!fromCache && !isThemeMode && images.length === 0 && !panel.onlineSearchOpened) {
             panel.onlineSearchOpened = true
             Qt.callLater(function() { panel.openOnlineSearch() })
         }
@@ -440,7 +486,7 @@ PanelWindow {
             panel.persistScanCache(mode)
         }
         if (hasGeneratedThumbs) {
-            panel.readyThumbUrl = "file://" + readyPath
+            panel.readyThumbUrl = Model.fileUrl(readyPath)
             panel.thumbEpoch++
         }
     }
@@ -497,6 +543,17 @@ PanelWindow {
         }
     }
 
+    Text {
+        visible: panel.themeApplyError !== ""
+        anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter; anchors.topMargin: 24
+        width: Math.min(parent.width - 32, 800)
+        text: panel.themeApplyError
+        color: panel.footerText; font.family: root.mono; font.pixelSize: 13
+        style: Text.Outline; styleColor: "black"
+        wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
+        z: 1000
+    }
+
     // ── empty/loading — also catches Esc to close when the carousel isn't focused ──
     Item {
         anchors.fill: parent
@@ -535,6 +592,15 @@ PanelWindow {
         color: root.ink
         style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.6)
         font.family: root.mono; font.pixelSize: 18
+    }
+
+    Text {
+        visible: panel.visible && panel.isThemeMode && panel.scanDone && !panel.imagesLoaded
+        anchors.centerIn: parent; anchors.verticalCenterOffset: 70
+        text: "Search themes online"
+        color: panel.footerText; font.family: root.mono; font.pixelSize: 13
+        style: Text.Outline; styleColor: "black"
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: panel.openOnlineSearch() }
     }
 
     // ── Carousel ──
@@ -645,14 +711,22 @@ PanelWindow {
                                 id: thumbImage
                                 anchors.fill: parent
                                 readonly property string wantedSource: (panel.ready && slice.nearby && slice.thumbPath) ? slice.thumbPath : ""
+                                property bool usingFallback: false
                                 source: wantedSource
-                                onWantedSourceChanged: source = wantedSource
+                                onWantedSourceChanged: { usingFallback = false; source = wantedSource }
+                                onStatusChanged: {
+                                    if (status === Image.Error && wantedSource && !usingFallback && slice.imgData && slice.imgData.filePath) {
+                                        usingFallback = true
+                                        source = Model.fileUrl(slice.imgData.filePath)
+                                    }
+                                }
                                 Connections {
                                 target: panel
                                 function onThumbEpochChanged() {
                                     if (thumbImage.wantedSource === panel.readyThumbUrl
-                                            && thumbImage.status !== Image.Ready) {
+                                            && (thumbImage.usingFallback || thumbImage.status !== Image.Ready)) {
                                         var s = thumbImage.wantedSource
+                                            thumbImage.usingFallback = false
                                             thumbImage.source = ""
                                             thumbImage.source = s
                                         }
@@ -713,6 +787,21 @@ PanelWindow {
             renderType: Text.NativeRendering
             font.family: root.mono; font.pixelSize: 30; font.weight: Font.DemiBold
             horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
+        }
+
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: panel.isThemeMode && panel.selectedPalette.length > 0
+            spacing: 5
+            Repeater {
+                model: panel.selectedPalette
+                delegate: Rectangle {
+                    required property string modelData
+                    width: 18; height: 8; radius: 2
+                    color: modelData
+                    border.color: Qt.rgba(1, 1, 1, 0.4)
+                }
+            }
         }
 
         Text {
