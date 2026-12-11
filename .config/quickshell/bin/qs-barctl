@@ -1,25 +1,21 @@
 #!/usr/bin/env bash
-# Quickshell Rise lifecycle controller for one integrated V1/V2 shell.
+# Quickshell Rise lifecycle controller for the bar shell.
 #
 # Public commands:
 #   qs-barctl start
 #   qs-barctl start-wait
 #   qs-barctl stop
 #   qs-barctl stop-wait
-#   qs-barctl switch v1|v2
-#   qs-barctl switch-wait v1|v2
 #   qs-barctl status
 #   qs-barctl ipc <target> <function> [arguments ...]
 #
 # Mutating commands re-enter this script in a transient user unit. The bar has
-# its own unit; variants switch inside that one process through the stable IPC
-# router. Persistent variant state is owned by VariantHost and is written only
-# after the selected VariantRoot has remained ready.
+# its own unit and exposes a stable IPC router.
 set -euo pipefail
 
 QSR_STATE_ROOT="${QSR_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/quickshell-rise}"
 QSR_SWITCH_LOCK="${QSR_SWITCH_LOCK:-$QSR_STATE_ROOT/switch.lock}"
-QSR_CONFIG="${QSR_CONFIG:-$HOME/.config/quickshell/bar/shell.qml}"
+QSR_CONFIG="${QSR_CONFIG:-$HOME/.config/quickshell/shell.qml}"
 QSR_READY_ROUNDS="${QSR_READY_ROUNDS:-100}"
 QSR_STOP_ROUNDS="${QSR_STOP_ROUNDS:-60}"
 QSR_STABLE_ROUNDS="${QSR_STABLE_ROUNDS:-4}"
@@ -40,18 +36,6 @@ qsr_log() {
 qsr_fail() {
   qsr_log "$*"
   return 1
-}
-
-qsr_variant_valid() {
-  [[ ${1:-} == v1 || ${1:-} == v2 ]]
-}
-
-qsr_variant_label() {
-  case "${1:-}" in
-    v1) printf 'V1\n' ;;
-    v2) printf 'V2\n' ;;
-    *) return 1 ;;
-  esac
 }
 
 qsr_validate_config_path() {
@@ -172,7 +156,6 @@ qsr_instance_variant() {
   reported="$(qsr_ipc_value "$1" lifecycle version)" || return 1
   case "$reported" in
     V1) printf 'v1\n' ;;
-    V2) printf 'v2\n' ;;
     *) return 1 ;;
   esac
 }
@@ -379,52 +362,6 @@ qsr_stop_worker() {
   qsr_log "integrated bar is stopped"
 }
 
-qsr_switch_worker() {
-  local target="$1" id current state error attempt stable=0 saw_switching=0
-  qsr_variant_valid "$target" || qsr_fail "usage: qs-barctl switch v1|v2" || return 1
-  qsr_validate_config_path || return 1
-  qsr_with_lock || return
-  qsr_normalize_bar || qsr_fail "could not establish one ready bar" || return 1
-  id="$QSR_READY_INSTANCE"
-  current="$(qsr_instance_variant "$id")" || return 1
-  if [[ $current == "$target" ]]; then
-    qsr_log "$target is active"
-    return 0
-  fi
-
-  qsr_ipc_value "$id" variant activate "$target" >/dev/null \
-    || qsr_fail "could not request internal switch to $target" || return 1
-
-  for ((attempt = 0; attempt < QSR_READY_ROUNDS; attempt++)); do
-    [[ $(qsr_bar_count) == 1 && -n $(qsr_instance_row "$id") ]] \
-      || qsr_fail "bar process identity changed during internal switch" || return 1
-    state="$(qsr_ipc_value "$id" variant state 2>/dev/null || true)"
-    current="$(qsr_instance_variant "$id" 2>/dev/null || true)"
-    [[ -z $state || $state == active ]] || saw_switching=1
-
-    if [[ $current == "$target" && $state == active ]] && qsr_instance_ready "$id" "$target"; then
-      ((stable += 1))
-      if ((stable >= QSR_STABLE_ROUNDS)); then
-        qsr_log "switched internally to $target"
-        return 0
-      fi
-    else
-      stable=0
-    fi
-
-    if ((saw_switching == 1)) \
-        && [[ $state == active && -n $current && $current != "$target" ]]; then
-      error="$(qsr_ipc_value "$id" variant error 2>/dev/null || true)"
-      [[ -n $error ]] || error="variant host returned to $current"
-      qsr_fail "switch to $target rolled back: $error"
-      return 1
-    fi
-    sleep "$QSR_POLL_INTERVAL"
-  done
-
-  qsr_fail "switch to $target timed out"
-}
-
 qsr_status() {
   local count id ready version state
   qsr_validate_config_path || return 1
@@ -441,7 +378,7 @@ qsr_status() {
     return 0
   fi
   if [[ -n $state && $state != active ]]; then
-    printf 'switching:%s\n' "$state"
+    printf 'starting:%s\n' "$state"
     return 4
   fi
   printf 'degraded:%s\n' "${version:-unknown}"
@@ -459,14 +396,6 @@ qsr_ipc() {
 
 command="${1:-}"
 case "$command" in
-  switch)
-    (($# == 2)) || { qsr_fail "usage: qs-barctl switch v1|v2"; exit 2; }
-    if [[ $QSR_WORKER_MODE == 1 ]]; then qsr_switch_worker "$2"; else qsr_dispatch_worker 0 switch "$2"; fi
-    ;;
-  switch-wait)
-    (($# == 2)) || { qsr_fail "usage: qs-barctl switch-wait v1|v2"; exit 2; }
-    if [[ $QSR_WORKER_MODE == 1 ]]; then qsr_switch_worker "$2"; else qsr_dispatch_worker 1 switch "$2"; fi
-    ;;
   start)
     (($# == 1)) || { qsr_fail "usage: qs-barctl start"; exit 2; }
     if [[ $QSR_WORKER_MODE == 1 ]]; then qsr_start_worker; else qsr_dispatch_worker 0 start; fi
@@ -492,7 +421,7 @@ case "$command" in
     qsr_ipc "$@"
     ;;
   *)
-    qsr_fail "usage: qs-barctl {start|start-wait|stop|stop-wait|switch v1|switch v2|status|ipc TARGET FUNCTION [ARGS...]}"
+    qsr_fail "usage: qs-barctl {start|start-wait|stop|stop-wait|status|ipc TARGET FUNCTION [ARGS...]}"
     exit 2
     ;;
 esac

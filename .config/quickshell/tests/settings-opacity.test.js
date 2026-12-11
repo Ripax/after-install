@@ -4,8 +4,7 @@ const path = require("node:path")
 const vm = require("node:vm")
 
 const cases = [
-    { file: "Theme.qml", barOffset: 33, pillOffset: 34 },
-    { file: "variants/V2/Theme.qml", barOffset: 45 }
+    { file: "Theme.qml", barOffset: 33, pillOffset: 34 }
 ]
 
 for (const testCase of cases) {

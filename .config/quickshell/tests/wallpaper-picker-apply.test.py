@@ -29,7 +29,7 @@ def block(text, marker):
 
 class WallpaperPickerApplyTest(unittest.TestCase):
     def test_all_styles_wait_for_success_and_show_failure(self):
-        for directory in ("panels", "variants/V2/panels"):
+        for directory in ("panels",):
             for name in ("ImageCarouselPanel.qml", "ImageCarouselHearthstone.qml", "ImageCarouselCarousel.qml"):
                 with self.subTest(directory=directory, picker=name):
                     text = (ROOT / directory / name).read_text(encoding="utf-8")
