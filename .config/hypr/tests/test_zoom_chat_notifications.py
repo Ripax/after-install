@@ -102,11 +102,40 @@ class Routing(unittest.TestCase):
     def test_routing_needs_no_accessibility_query_or_notification(self):
         with patch.object(popup, 'classify', return_value={'meeting': {'address': '0x2'}}), \
              patch.object(popup.subprocess, 'run') as run, \
-             patch.object(popup.sys, 'argv', ['popup', '0x1', '99']):
+             patch.object(popup.sys, 'argv', ['popup', '0x1', '1800000b']):
             popup.main()
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0][:2], ['hyprctl', 'eval'])
         self.assertIn('hyprlifeZoomPopupClassified', run.call_args.args[0][2])
+        self.assertIn(popup.lua_string('1800000b'), run.call_args.args[0][2])
+
+    def test_reused_address_with_different_stable_id_is_not_inspected(self):
+        clients = b'[{"mapped":true,"class":"zoom","title":"Zoom Workplace", "xwayland":true,"address":"0x1","stableId":"1800000c"}]'
+        with patch.object(popup.subprocess, 'check_output', return_value=clients), \
+             patch.object(popup.display, 'Display') as display:
+            self.assertIsNone(popup.classify('0x1', '1800000b'))
+        display.assert_not_called()
+
+    def test_hex_stable_id_matches_and_classifies_meeting_toast(self):
+        clients = b'''[
+            {"mapped":true,"class":"zoom","title":"Zoom Workplace","xwayland":true,"address":"0x1","stableId":"1800000b","pid":7,"at":[10,20],"size":[300,100]},
+            {"mapped":true,"class":"zoom","title":"Meeting","xwayland":true,"address":"0x2","stableId":"1800000c","pid":7,"at":[0,0],"size":[1000,800]}
+        ]'''
+        connection, window, parent = Mock(), Mock(), Mock()
+        connection.screen.return_value.root.query_tree.return_value.children = [window]
+        connection.intern_atom.side_effect = lambda name: {'_NET_WM_WINDOW_TYPE': 1, '_NET_WM_WINDOW_TYPE_UTILITY': 2}[name]
+        window.get_wm_class.return_value = parent.get_wm_class.return_value = ('zoom', 'zoom')
+        window.get_wm_name.return_value, parent.get_wm_name.return_value = 'Zoom Workplace', 'Meeting'
+        window.get_attributes.return_value.map_state = parent.get_attributes.return_value.map_state = popup.X.IsViewable
+        window.get_geometry.return_value = SimpleNamespace(x=10, y=20, width=300, height=100)
+        parent.get_geometry.return_value = SimpleNamespace(x=0, y=0, width=1000, height=800)
+        window.get_full_property.return_value = SimpleNamespace(value=[2])
+        window.get_wm_transient_for.return_value = parent
+        with patch.object(popup.subprocess, 'check_output', return_value=clients), \
+             patch.object(popup.display, 'Display', return_value=connection):
+            result = popup.classify('0x1', '1800000b')
+        self.assertEqual(result['meeting']['address'], '0x2')
+        connection.close.assert_called_once()
 
 
 class DirectReader(unittest.TestCase):

@@ -97,29 +97,6 @@ local function watchPreview(w)
 	previewTimer:set_enabled(true)
 end
 
--- Size the generic "Zoom Workplace" feedback dialog to its 540x340 content.
--- Distinguish it from startup by the separate, already-open account window.
-local function configureZoomFeedback(w)
-	if w.class ~= "zoom" or w.title ~= "Zoom Workplace" then
-		return
-	end
-	for _, other in ipairs(hl.get_windows()) do
-		if
-			other.address ~= w.address
-			and other.class == "zoom"
-			and other.pid == w.pid
-			and other.mapped
-			and not other.hidden
-			and other.title:match("^Zoom Workplace %- ")
-		then
-			hl.dispatch(hl.dsp.window.float({ action = "set", window = w }))
-			hl.dispatch(hl.dsp.window.resize({ x = 540, y = 340, relative = false, window = w }))
-			hl.dispatch(hl.dsp.window.center({ window = w }))
-			return
-		end
-	end
-end
-
 -- Zoom's chat toast shares its title with ordinary dialogs. Confirm its X11
 -- utility type and Meeting parent before moving it to the meeting workspace.
 local pending, popups = {}, {}
@@ -129,13 +106,6 @@ local function tag(w, value)
 	hl.dispatch(hl.dsp.window.tag({ tag = value, window = w }))
 end
 
--- Hide an unclassified toast before its first frame on the current workspace.
-hl.window_rule({
-	name = "zoom-popup-pending",
-	match = { class = "^zoom$", tag = "zoom-popup-pending" },
-	opacity = 0.0,
-	no_focus = true,
-})
 hl.window_rule({
 	name = "zoom-chat-no-focus",
 	match = { class = "^zoom$", tag = "zoom-chat" },
@@ -182,6 +152,12 @@ function hyprlifeZoomPopupClassified(address, stableId, meetingAddress, centerOf
 	pending[address] = nil
 	local meeting = meetingAddress and hl.get_window("address:" .. meetingAddress)
 	if meeting and meeting.mapped and meeting.class == "zoom" and meeting.title == "Meeting" and meeting.pid == w.pid then
+		local active = hl.get_active_window()
+		local previous = item.previous and hl.get_window("address:" .. item.previous.address)
+		if active and active.address == w.address and previous and previous.mapped and previous.address ~= w.address
+			and previous.stable_id == item.previous.id and previous.workspace.id == w.workspace.id then
+			hl.dispatch(hl.dsp.focus({ window = previous }))
+		end
 		tag(w, "+zoom-chat")
 		popups[address] = {
 			id = stableId, meeting = meetingAddress, meetingId = meeting.stable_id,
@@ -189,10 +165,7 @@ function hyprlifeZoomPopupClassified(address, stableId, meetingAddress, centerOf
 		}
 		place(w, meeting, popups[address])
 		hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = w }))
-	else
-		configureZoomFeedback(w)
 	end
-	tag(w, "-zoom-popup-pending")
 end
 
 local function inspect(w)
@@ -207,13 +180,18 @@ local function inspect(w)
 		end
 	end
 	if not hasMeeting then
-		configureZoomFeedback(w)
 		return
 	end
-	pending[w.address] = { id = w.stable_id, ticks = 0 }
-	tag(w, "+zoom-popup-pending")
+	local previous = hl.get_active_window()
+	if previous and previous.address == w.address then
+		previous = hl.get_last_window()
+	end
+	pending[w.address] = {
+		id = w.stable_id, ticks = 0,
+		previous = previous and { address = previous.address, id = previous.stable_id },
+	}
 	timer:set_enabled(true)
-	hl.exec_cmd(string.format("python ~/.config/hypr/scripts/zoom-chat-popup.py %s %d", w.address, w.stable_id))
+	hl.exec_cmd(string.format("python ~/.config/hypr/scripts/zoom-chat-popup.py %q %q", w.address, w.stable_id))
 end
 
 -- Hyprland has no Lua move/resize event. Track geometry only while a toast
@@ -222,7 +200,6 @@ timer = hl.timer(function()
 	for address, item in pairs(pending) do
 		item.ticks = item.ticks + 1
 		if item.ticks >= 25 then
-			-- Fail open if the inspector cannot run; never leave a dialog invisible.
 			hyprlifeZoomPopupClassified(address, item.id, nil)
 			pending[address] = nil
 		end
@@ -246,6 +223,15 @@ end, { timeout = 100, type = "repeat" })
 timer:set_enabled(false)
 
 hl.on("window.open", function(w)
+	if w.class == "zoom" and w.title == "Zoom Workplace" and w.mapped and not w.floating then
+		local active = hl.get_active_window()
+		local wasFocused = active and active.address == w.address
+		hl.dispatch(hl.dsp.window.float({ action = "set", window = w }))
+		active = hl.get_active_window()
+		if wasFocused and (not active or active.address ~= w.address) then
+			hl.dispatch(hl.dsp.focus({ window = w }))
+		end
+	end
 	watchPreview(w)
 	inspect(w)
 end)
