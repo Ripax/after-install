@@ -10,7 +10,7 @@ hl.bind(main_mod .. " + E", hl.dsp.exec_cmd(apps.file_manager))
 hl.bind(main_mod .. " + V", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(main_mod .. " + R", hl.dsp.exec_cmd(apps.menu))
 hl.bind(main_mod .. " + P", hl.dsp.window.pseudo())
-hl.bind(main_mod .. " + SHIFT + P", hl.dsp.exec_cmd("kitty --class kitty --title shambhu-aur-install /home/rion/tools/bin/shambhu-aur-install"))
+hl.bind(main_mod .. " + SHIFT + P", hl.dsp.exec_cmd("kitty --class kitty --title shambhu-aur-install /home/rion/tools/bash/bin/shambhu-aur-install"))
 hl.bind(main_mod .. " + J", hl.dsp.layout("togglesplit"))
 
 hl.bind(main_mod .. " + left", hl.dsp.focus({ direction = "left" }))
