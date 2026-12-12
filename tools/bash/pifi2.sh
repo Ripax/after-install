@@ -1,61 +1,71 @@
-#!/bin/sh
+#!/usr/bin/env bash
 #This script create for auto setup Raspberry Pi 3 WiFi Router
-# Author - Anil Parashar
-# www.techchip.net
-# www.youtube.com/techchipnet
-clear
-if [ $? != 0 ]; then
-    echo "This program must be run as root. run again as root"
+
+
+set -eu
+LC_ALL=C
+export LC_ALL
+umask 077
+
+echo "This script installs packages and replaces network configuration for eth0 and wlan0."
+echo "It expects Debian-style networking, hostapd, and a wired connection with local recovery access."
+printf '%s' "Do you agree? [y/N] "
+IFS= read -r check || exit 1
+case "$check" in
+    [yY] | [yY][eE][sS]) ;;
+    *) echo "No changes made."; exit 1 ;;
+esac
+
+if [ "$(id -u)" != 0 ]; then
+    echo "This program must be run as root. Run again as root." >&2
     exit 1
 fi
-read -r -p "This script make change your system's network configurations files, I am not responsible for any damage, Do you agree with it? [y/N] " check
 
-case "$check" in
-[nN][oO] | [nN])
-    echo "Thank you!! have a nice day ;) don't forget subscribe TechChip Youtube Channel"
+for command in apt-get mktemp cp install cat rm rmdir; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+        echo "Required command not found: $command" >&2
+        exit 1
+    fi
+done
+
+printf '%s' "Update the system first? [y/N] "
+IFS= read -r update || exit 1
+case "$update" in
+    [yY] | [yY][eE][sS]) update=yes ;;
+    '' | [nN] | [nN][oO]) update=no ;;
+    *) echo "Invalid answer. No changes made." >&2; exit 1 ;;
+esac
+
+printf '%s' "Enter your PIFI SSID [PiFi]: "
+IFS= read -r apname || exit 1
+apname=${apname:-PiFi}
+case "$apname" in
+    *[![:print:]]*) echo "SSID must contain only printable ASCII characters." >&2; exit 1 ;;
+esac
+if [ "${#apname}" -gt 32 ]; then
+    echo "SSID must be at most 32 bytes." >&2
     exit 1
-    ;;
-*)
-    echo ""
-    echo "First you need to be update your system"
-    read -p "Do you want update your system (Y/N)?" ans
+fi
 
-    if [ $ans = "y" ] || [ $ans = "Y" ]; then
-        echo "Updating package index.."
-        sudo apt-get update -y
-        echo "Updating old packages.."
-        sudo apt-get upgrade -y
-    fi
-    echo ""
-    echo "Downloading and installing necessary packages.."
-    sudo apt install hostapd bridge-utils -y
-    echo ""
-    echo "Backing up existing config files..."
-    if [ -f /etc/hostapd/hostapd.conf ]; then
-        sudo mv /etc/hostapd/hostapd.conf /etc/hostapd/hostapd.conf.old
-    fi
-    if [ -f /etc/network/interfaces ]; then
-        sudo mv /etc/network/interfaces /etc/network/interfaces.old
-    fi
-    if [ -f /etc/default/hostapd ]; then
-        sudo mv /etc/default/hostapd /etc/default/hostapd.old
-    fi
-    echo ""
-    echo "configuration start..."
-    echo ""
-    read -p "Enter your PIFI SSID: " apname
-    read -p "Enter password (password must be >= 8 char): " appass
-    if [ ! $apname ]; then
-        apname="PiFi"
-        echo ""
-        echo "SSID can't be blank now your SSID is :" $apname
-    fi
-    if [ ${#appass} -lt 8 ]; then
-        appass="techchipnet"
-        echo ""
-        echo "Your password length is short now your WiFi password is : " $appass
-    fi
-    sudo cat >hostapd.conf <<EOF
+printf '%s' "Enter WiFi password (8-63 printable ASCII characters; input is visible): "
+IFS= read -r appass || exit 1
+case "$appass" in
+    *[![:print:]]*) echo "Password must contain only printable ASCII characters." >&2; exit 1 ;;
+esac
+if [ "${#appass}" -lt 8 ] || [ "${#appass}" -gt 63 ]; then
+    echo "Password must be 8-63 characters. No changes made." >&2
+    exit 1
+fi
+
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/pifi.XXXXXXXX")
+cleanup() {
+    rm -f "$work_dir/hostapd.conf" "$work_dir/interfaces" "$work_dir/hostapd"
+    rmdir "$work_dir"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+cat >"$work_dir/hostapd.conf" <<EOF
 # WiFi access point configuration
 bridge=br0
 interface=wlan0
@@ -72,7 +82,7 @@ rsn_pairwise=CCMP
 wpa_pairwise=TKIP
 EOF
 
-    sudo cat >interfaces <<EOF
+cat >"$work_dir/interfaces" <<EOF
 # The loopback network interface
 auto lo
 iface lo inet loopback
@@ -92,23 +102,38 @@ bridge_ports eth0 wlan0
 bridge_fd 0
 bridge_stp off
 EOF
-    sudo cat >hostapd <<EOF
+cat >"$work_dir/hostapd" <<EOF
 RUN_DAEMON=yes
 DAEMON_CONF="/etc/hostapd/hostapd.conf"
 EOF
-    sudo mv interfaces /etc/network/interfaces
-    sudo mv hostapd.conf /etc/hostapd/hostapd.conf
-    sudo mv hostapd /etc/default/hostapd
-    sudo chown root:root /etc/network/interfaces
-    sudo chown root:root /etc/hostapd/hostapd.conf
-    sudo chown root:root /etc/default/hostapd
-    echo ""
-    echo "Configuration is completed"
-    echo "Reboot your system for start PiFi(Raspberry Pi WiFi Router)"
-    echo ""
-    echo "Don't forget to subscribe TechChip Youtube channel"
-    echo ""
-    read -p "Press [Enter] key to reboot or terminate here, press (ctrl+c).." chk
-    sudo reboot
-    ;;
+backup_dir=$(mktemp -d /etc/pifi-backup.XXXXXXXX)
+echo "Backing up existing configuration to $backup_dir"
+if [ -f /etc/hostapd/hostapd.conf ]; then
+    cp -p /etc/hostapd/hostapd.conf "$backup_dir/hostapd.conf"
+fi
+if [ -f /etc/network/interfaces ]; then
+    cp -p /etc/network/interfaces "$backup_dir/interfaces"
+fi
+if [ -f /etc/default/hostapd ]; then
+    cp -p /etc/default/hostapd "$backup_dir/hostapd"
+fi
+
+if [ "$update" = yes ]; then
+    echo "Updating packages..."
+    apt-get update
+    apt-get upgrade -y
+fi
+echo "Installing necessary packages..."
+apt-get install -y hostapd bridge-utils
+
+install -o root -g root -m 644 "$work_dir/interfaces" /etc/network/interfaces
+install -o root -g root -m 600 "$work_dir/hostapd.conf" /etc/hostapd/hostapd.conf
+install -o root -g root -m 644 "$work_dir/hostapd" /etc/default/hostapd
+
+echo "Configuration completed. Backups are in $backup_dir."
+printf '%s' "Reboot now? [y/N] "
+IFS= read -r reboot_answer || exit 1
+case "$reboot_answer" in
+    [yY] | [yY][eE][sS]) reboot ;;
+    *) echo "Reboot skipped." ;;
 esac
