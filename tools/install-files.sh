@@ -69,6 +69,18 @@ for index in "${!tree_sources[@]}"; do
 done
 umask "$original_umask"
 
+if [[ $dry_run == 0 ]]; then
+    if [[ -z ${BACKUP_DIR:-} ]]; then
+        printf 'BACKUP_DIR must name a prepared Btrfs backup subvolume.\n' >&2
+        exit 1
+    fi
+    if [[ ! -t 0 ]]; then
+        printf 'A terminal is required for the privileged pre-install backup.\n' >&2
+        exit 1
+    fi
+    sudo -- /bin/bash "$repo/tools/system-backup.sh" "$BACKUP_DIR" "$home"
+fi
+
 record() {
     printf '%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "$3" "$4" "$5" >>"$journal"
 }

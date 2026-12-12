@@ -38,6 +38,9 @@ class InstallTest(unittest.TestCase):
         self.env = os.environ.copy()
         self.env["TMPDIR"] = str(self.temp)
         self.env["TERM"] = "xterm"
+        self.env["BACKUP_DIR"] = str(self.root / "backup")
+        self.env["MOCK_SUDO_LOG"] = str(self.root / "sudo.log")
+        self.env = self.mock_command("sudo", 'printf "%s\\n" "$*" >>"$MOCK_SUDO_LOG"; exit "${MOCK_SUDO_STATUS:-0}"')
 
     def write(self, name, content):
         path = self.repo / name
@@ -49,9 +52,14 @@ class InstallTest(unittest.TestCase):
         self.write(".bash_logout", "logout")
 
     def run_make(self, *args, env=None):
-        return subprocess.run(["make", "-s", "-C", str(self.repo), "HOME_DIR=" + str(self.home), *args],
-                              env=env or self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, timeout=20)
+        master, slave = pty.openpty()
+        try:
+            return subprocess.run([shutil.which("make"), "-s", "-C", str(self.repo), "HOME_DIR=" + str(self.home), *args],
+                                  env=env or self.env, stdin=slave, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=20)
+        finally:
+            os.close(master)
+            os.close(slave)
 
     def assert_clean_temp(self):
         self.assertEqual(list(self.temp.iterdir()), [])
@@ -63,6 +71,17 @@ class InstallTest(unittest.TestCase):
             self.assertIn("Missing source file:", result.stdout)
             self.assertIn(".bash_logout", result.stdout)
             self.assertEqual(list(self.home.iterdir()), [])
+            self.assertFalse((self.root / "sudo.log").exists())
+        self.assert_clean_temp()
+
+    def test_backup_required_before_destination_changes(self):
+        self.complete_fixture()
+        environment = self.env.copy()
+        environment.pop("BACKUP_DIR", None)
+        result = self.run_make("install", env=environment)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("BACKUP_DIR must name", result.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
         self.assert_clean_temp()
 
     def test_copies_collisions_and_reports_without_contents(self):
@@ -106,10 +125,98 @@ class InstallTest(unittest.TestCase):
             self.assertNotIn("Completed actions", result.stdout)
             self.assertEqual(list(self.home.iterdir()), [])
             self.assert_clean_temp()
+            self.assertFalse((self.root / "sudo.log").exists())
         result = self.run_make()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Completed actions", result.stdout)
         self.assertEqual((self.home / ".bash_logout").read_text(), "logout")
+        self.assertEqual(len((self.root / "sudo.log").read_text().splitlines()), 1)
+
+    def test_backup_failure_stops_install(self):
+        self.complete_fixture()
+        environment = self.env.copy()
+        environment["MOCK_SUDO_STATUS"] = "1"
+        result = self.run_make("install", env=environment)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertTrue((self.root / "sudo.log").exists())
+        self.assert_clean_temp()
+
+    def test_each_install_requests_a_new_backup(self):
+        self.complete_fixture()
+        for _ in range(2):
+            result = self.run_make("install")
+            self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(len((self.root / "sudo.log").read_text().splitlines()), 2)
+
+    def test_dependency_backup_before_first_install(self):
+        environment = self.mock_command("dpkg-query", '[[ "${*: -1}" == installed ]] && echo "install ok installed"')
+        result = self.run_make("DEPENDENCIES=installed missing another", "install_dependencies", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        lines = (self.root / "sudo.log").read_text().splitlines()
+        self.assertEqual(lines, [f"-- /bin/bash {self.repo}/tools/system-backup.sh {self.root}/backup {self.home}",
+                                 "apt install -y missing", "apt install -y another"])
+        result = self.run_make("DEPENDENCIES=missing", "install_dependencies", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(len((self.root / "sudo.log").read_text().splitlines()), 5)
+
+    def test_dependency_backup_skipped_for_no_work_and_previews(self):
+        environment = self.mock_command("dpkg-query", 'echo query >>"$MOCK_QUERY_LOG"; [[ "${*: -1}" == installed ]] && echo "install ok installed"')
+        environment["MOCK_QUERY_LOG"] = str(self.root / "query.log")
+        environment.pop("BACKUP_DIR", None)
+        for args in (("DEPENDENCIES=installed", "install_dependencies"),
+                     ("DEPENDENCIES=missing", "DRY_RUN=1", "install_dependencies")):
+            result = self.run_make(*args, env=environment)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertFalse((self.root / "sudo.log").exists())
+        (self.root / "query.log").unlink()
+        result = self.run_make("-n", "DEPENDENCIES=missing", "install_dependencies", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.root / "query.log").exists())
+        self.assertFalse((self.root / "sudo.log").exists())
+
+    def test_file_and_dependency_targets_take_independent_backups(self):
+        self.complete_fixture()
+        environment = self.mock_command("dpkg-query", "exit 1")
+        result = self.run_make("DEPENDENCIES=missing", "install", "install_dependencies", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        lines = (self.root / "sudo.log").read_text().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("system-backup.sh", lines[0])
+        self.assertEqual(lines[0], lines[1])
+        self.assertEqual(lines[2], "apt install -y missing")
+
+    def test_dependency_backup_failures_block_apt(self):
+        environment = self.mock_command("dpkg-query", "exit 1")
+        no_backup = environment.copy()
+        no_backup.pop("BACKUP_DIR", None)
+        result = self.run_make("DEPENDENCIES=missing", "install_dependencies", env=no_backup)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("BACKUP_DIR must name", result.stdout)
+        self.assertFalse((self.root / "sudo.log").exists())
+        result = subprocess.run([shutil.which("make"), "-s", "-C", str(self.repo),
+                                 "HOME_DIR=" + str(self.home), "DEPENDENCIES=missing", "install_dependencies"],
+                                env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=20)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("terminal is required", result.stdout)
+        self.assertFalse((self.root / "sudo.log").exists())
+        environment["MOCK_SUDO_STATUS"] = "1"
+        result = self.run_make("DEPENDENCIES=missing", "install_dependencies", env=environment)
+        self.assertNotEqual(result.returncode, 0)
+        lines = (self.root / "sudo.log").read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("system-backup.sh", lines[0])
+
+    def test_noninteractive_and_direct_script_are_gated(self):
+        self.complete_fixture()
+        result = subprocess.run(["bash", str(self.repo / "tools/install-files.sh"), str(self.repo),
+                                 str(self.home), "0"], env=self.env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("terminal is required", result.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertFalse((self.root / "sudo.log").exists())
 
     def mock_command(self, name, body):
         bindir = self.root / "mock-bin"
@@ -128,6 +235,7 @@ class InstallTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Unable to traverse", result.stdout)
         self.assertEqual(list(self.home.iterdir()), [])
+        self.assertFalse((self.root / "sudo.log").exists())
         self.assert_clean_temp()
 
     def test_copy_failure_reports_completed_actions_only(self):
@@ -144,13 +252,11 @@ class InstallTest(unittest.TestCase):
         self.complete_fixture()
         bindir = self.root / "no-python"
         bindir.mkdir()
-        for command in ("bash", "find", "mktemp", "mkdir", "cp", "mv", "date", "rm"):
-            (bindir / command).symlink_to(shutil.which(command))
+        for command in ("bash", "find", "mktemp", "mkdir", "cp", "mv", "date", "rm", "sudo"):
+            (bindir / command).symlink_to(shutil.which(command, path=self.env["PATH"]))
         environment = self.env.copy()
         environment["PATH"] = str(bindir)
-        result = subprocess.run([shutil.which("make"), "-s", "-C", str(self.repo),
-                                 "HOME_DIR=" + str(self.home), "install"], env=environment,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=20)
+        result = self.run_make("install", env=environment)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Completed actions", result.stdout)
         self.assertIn("Packages are separate", result.stdout)
@@ -158,9 +264,11 @@ class InstallTest(unittest.TestCase):
 
     def test_created_directories_respect_caller_umask(self):
         self.complete_fixture()
-        result = subprocess.run(["make", "-s", "-C", str(self.repo), "HOME_DIR=" + str(self.home), "install"],
-                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, timeout=20, preexec_fn=lambda: os.umask(0o022))
+        previous = os.umask(0o022)
+        try:
+            result = self.run_make("install")
+        finally:
+            os.umask(previous)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((self.home / "software").stat().st_mode & 0o777, 0o755)
         self.assert_clean_temp()
