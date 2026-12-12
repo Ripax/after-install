@@ -1,0 +1,71 @@
+case ${_bashrc_local_phase:-all} in
+early|all)
+    # locale
+    export LANG=en_IN.UTF-8
+
+    # Increase CMake jobs
+    export QMLLS_CMAKE_JOBS=4
+    ;;
+esac
+
+case ${_bashrc_local_phase:-all} in
+bindings|all)
+    bind '"\e[A": history-search-backward'
+    bind '"\e[B": history-search-forward'
+    ;;
+esac
+
+case ${_bashrc_local_phase:-all} in
+late|all)
+    ############################## banner ######################################
+    [ -r "$HOME/MyWorks/bash/baner.sh" ] && source "$HOME/MyWorks/bash/baner.sh"
+    clear
+
+    NOWDATE=$(date +"%m-%d-%Y")
+    NOWTIME=$(date +"%r")
+    ########################### Adding Figlet text #############################
+
+    HTbaner() {
+        # Print my Banner.
+        echo -e "********************************************"
+        echo -e "*       ╦ ╦╔╦╗╔╦╗╦  ╔╦╗┬┌─┐┌─┐┌─┐┬─┐       *"
+        echo -e "*       ╠═╣ ║ ║║║║   ║║││ ┬│ ┬├┤ ├┬┘       *"
+        echo -e "*       ╩ ╩ ╩ ╩ ╩╩═╝═╩╝┴└─┘└─┘└─┘┴└─       *"
+        echo -e "********************************************"
+        echo "Date and time is :  $NOWDATE $NOWTIME"
+        echo ""
+    }
+
+    # HTbaner | lolcat
+
+    PATH=$PATH:'/software/tools/bin'
+    [ -r "$HOME/MyWorks/bash/bin/color.sh" ] && source "$HOME/MyWorks/bash/bin/color.sh"
+    [ -r "$HOME/MyWorks/bash/bin/alias" ] && source "$HOME/MyWorks/bash/bin/alias"
+
+    ####################### LOCAL Software folder ################################
+    export MYWORK="${HOME}/MyWorks/"
+    export THEMES="/software/tools/themes"
+    export SOFTWARE="/software"
+
+    ####################### LOCAL env added BY HTMLDigger ########################
+    export PATH=$PATH:"$HOME/MyWorks/bash/bin"
+    export PATH=$PATH:"$HOME/tools/bash"
+    export PATH=$PATH:"$HOME/tools/bash/bin"
+
+    DEFAULT_DISCIPLINE="PIPELINE"
+    SITE="HABRA"
+
+    ####################### Oh-my-posh custom themes ########################
+    if command -v oh-my-posh >/dev/null 2>&1 && [ -r "$THEMES/material.omp.json" ]; then
+        eval "$(oh-my-posh init bash --config "$THEMES/material.omp.json")"
+    fi
+
+    export NVM_DIR="$HOME/.nvm"
+    [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
+    [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
+    if command -v go >/dev/null 2>&1 && _bashrc_gopath=$(go env GOPATH) && [ -n "$_bashrc_gopath" ]; then
+        export PATH="$PATH:$_bashrc_gopath/bin"
+    fi
+    unset _bashrc_gopath
+    ;;
+esac

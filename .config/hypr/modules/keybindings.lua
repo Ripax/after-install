@@ -10,6 +10,7 @@ hl.bind(main_mod .. " + E", hl.dsp.exec_cmd(apps.file_manager))
 hl.bind(main_mod .. " + V", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(main_mod .. " + R", hl.dsp.exec_cmd(apps.menu))
 hl.bind(main_mod .. " + P", hl.dsp.window.pseudo())
+hl.bind(main_mod .. " + SHIFT + P", hl.dsp.exec_cmd("kitty --class kitty --title shambhu-aur-install /home/rion/tools/bin/shambhu-aur-install"))
 hl.bind(main_mod .. " + J", hl.dsp.layout("togglesplit"))
 
 hl.bind(main_mod .. " + left", hl.dsp.focus({ direction = "left" }))
@@ -44,9 +45,9 @@ hl.bind(main_mod .. " + Escape",  hl.dsp.exec_cmd("qs ipc call powermenu toggle"
 hl.bind(main_mod .. " + G",       hl.dsp.exec_cmd("kitty --class game-launcher --title \"Game Launcher\" game"))
 
 -- Print screen
-hl.bind("PRINT", hl.dsp.exec_cmd('mkdir -p "$HOME/Pictures/screenshots" && hyprshot -m output -o "$HOME/Pictures/screenshots"'))
-hl.bind(main_mod .. " + S", hl.dsp.exec_cmd('mkdir -p "$HOME/Pictures/screenshots" && hyprshot -m region -o "$HOME/Pictures/screenshots"'))
-hl.bind(main_mod .. " + SHIFT + S", hl.dsp.exec_cmd('mkdir -p "$HOME/Pictures/screenshots" && hyprshot -m window -o "$HOME/Pictures/screenshots"'))
+hl.bind("PRINT", hl.dsp.exec_cmd("/home/rion/tools/bin/ht-shot monitor-focused"))
+hl.bind(main_mod .. " + S", hl.dsp.exec_cmd("/home/rion/tools/bin/ht-shot region"))
+hl.bind(main_mod .. " + SHIFT + S", hl.dsp.exec_cmd("/home/rion/tools/bin/ht-shot window"))
 
 -- Change wallpaper
 hl.bind(main_mod .. " + SHIFT + W", hl.dsp.exec_cmd("~/tools/bin/change-wallpaper"))

@@ -310,7 +310,7 @@ Item {
         onExited:  { tip.hide() }
         onClicked: (e) => {
             tip.hide()
-            if (e.button === Qt.RightButton) { clickRunner.running = false; clickRunner.running = true }
+            if (e.button === Qt.RightButton) { if (!clickRunner.running) clickRunner.running = true }
             else root.networkVisible = !root.networkVisible
         }
     }

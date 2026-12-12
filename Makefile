@@ -76,6 +76,7 @@ install_files:
 	install_file "$(REPO_DIR)/tools/ohmyposh/oh-my-posh" "$(HOME_DIR)/tools/bin/oh-my-posh"; \
 	install_file "$(REPO_DIR)/tools/ohmyposh/themes/htmldigger.json" "$(HOME_DIR)/tools/ohmyposh/themes/htmldigger.json"; \
 	install_file "$(REPO_DIR)/.bashrc" "$(HOME_DIR)/.bashrc"; \
+	install_file "$(REPO_DIR)/.bashrc.local" "$(HOME_DIR)/.bashrc.local"; \
 	install_file "$(REPO_DIR)/.bash_profile" "$(HOME_DIR)/.bash_profile"; \
 	install_file "$(REPO_DIR)/.bash_logout" "$(HOME_DIR)/.bash_logout"; \
 	install_file "$(REPO_DIR)/.gtkrc-2.0" "$(HOME_DIR)/.gtkrc-2.0"; \

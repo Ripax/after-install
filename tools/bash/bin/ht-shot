@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Take a screenshot in a number of different ways. Any of the case statement
+# options can be passed in as a value.
+
+set -o errexit
+set -o pipefail
+set -o nounset
+
+MODE="${1:-region}"
+
+# Exit early if the region is cancelled (useful for measuring your screen).
+if [ "${MODE}" == "region" ]; then
+  geometry="$(slurp -d)" || exit
+fi
+
+directory="${HOME}/Pictures/screenshots"
+mkdir -p -- "${directory}"
+original="$(mktemp "${directory}/hts_$(date +%S)_XXXXXXXX.png")"
+trap 'rm -f -- "${original}"' EXIT
+
+case "${MODE}" in
+region)
+  grim -g "${geometry}" -
+  ;;
+window)
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    if ! geometry="$(hyprctl -j activewindow | jq -er '
+      [.at[0], .at[1], .size[0], .size[1]]
+      | select(all(.[]; type == "number" and floor == . and (fabs <= 2147483647)))
+      | select(.[2] > 0 and .[3] > 0)
+      | "\(.[0]),\(.[1]) \(.[2])x\(.[3])"
+    ')"; then
+      echo "Could not get valid active window geometry" >&2
+      exit 1
+    fi
+    grim -g "${geometry}" -
+  else
+    niri msg action screenshot-window
+    sleep 0.5
+    wl-paste --type image/png
+  fi
+  ;;
+monitor-focused)
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    if ! monitor="$(hyprctl -j monitors | jq -er '
+      map(select(.focused == true and (.name | type == "string" and length > 0)))
+      | if length == 1 then .[0].name else error("expected one focused monitor") end
+    ')"; then
+      echo "Could not get focused monitor" >&2
+      exit 1
+    fi
+    grim -o "${monitor}" -
+  else
+    grim -o "$(niri msg --json focused-output | jq --raw-output .name)" -
+  fi
+  ;;
+monitor-all)
+  grim -
+  ;;
+*)
+  echo "'${MODE}' is not a supported, aborting!" >&2
+  exit 1
+  ;;
+esac > "${original}"
+
+trap - EXIT
+edited="${original%.png}_edited.png"
+satty --filename "${original}" --output-filename "${edited//%/%%}"

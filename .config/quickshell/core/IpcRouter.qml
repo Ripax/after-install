@@ -106,7 +106,7 @@ Item {
     }
 
     IpcHandler {
-        target: "omarchy.system-update"
+        target: "system-update"
         function refresh(): void { router.systemRefresh() }
     }
 
