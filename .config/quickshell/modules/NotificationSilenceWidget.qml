@@ -24,7 +24,7 @@ Item {
 
     Process {
         id: toggleProc
-        command: ["bash", "-c", "if command -v omarchy-toggle-notification-silencing >/dev/null 2>&1; then exec omarchy-toggle-notification-silencing; fi; exec omarchy toggle notification silencing"]
+        command: ["bash", "-c", "if swaync-client --skip-wait --get-dnd >/dev/null 2>&1; then exec swaync-client --skip-wait --toggle-dnd; else exec makoctl mode -t do-not-disturb; fi"]
         onExited: root.refreshStatusIndicators()
     }
 

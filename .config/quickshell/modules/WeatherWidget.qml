@@ -138,11 +138,6 @@ Item {
         font.pixelSize: 14
     }
 
-    Process {
-        id: clickRunner
-        command: ["bash", "-c", "notify-send -u low \"$(omarchy-weather-status)\""]
-    }
-
     TooltipMixin { id: tip; root: rootMod.root; owner: rootMod; text: rootMod.tooltipText }
 
     MouseArea {

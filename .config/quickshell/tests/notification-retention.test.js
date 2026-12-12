@@ -5,7 +5,7 @@ const vm = require("node:vm")
 const { spawnSync } = require("node:child_process")
 
 const root = path.join(__dirname, "..")
-const panels = ["panels/NotificationPanel.qml", "variants/V2/panels/NotificationPanel.qml"]
+const panels = ["panels/NotificationPanel.qml"]
 
 for (const file of panels) {
     const source = fs.readFileSync(path.join(root, file), "utf8")
