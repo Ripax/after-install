@@ -14,7 +14,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-memory"
+    WlrLayershell.namespace: "qs-memory"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
@@ -176,8 +176,7 @@ PanelWindow {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         root.memVisible = false;
-                        btopRunner.running = false;
-                        btopRunner.running = true;
+                        if (!btopRunner.running) btopRunner.running = true;
                     }
                 }
             }
@@ -186,6 +185,6 @@ PanelWindow {
 
     Process {
         id: btopRunner
-        command: ["bash", "-c", "omarchy-launch-floating-terminal-with-presentation 'btop'"]
+        command: ["bash", decodeURIComponent(String(Qt.resolvedUrl("../core/qs-panel-launch.sh")).replace(/^file:\/\//, "")), "btop"]
     }
 }

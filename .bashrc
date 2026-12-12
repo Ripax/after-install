@@ -8,11 +8,11 @@ case $- in
       *) return;;
 esac
 
-# locale
-export LANG=en_IN.UTF-8
-
-# Increase CMake jobs
-export QMLLS_CMAKE_JOBS=4
+if [ -r "$HOME/.bashrc.local" ]; then
+    _bashrc_local_phase=early
+    . "$HOME/.bashrc.local"
+    unset _bashrc_local_phase
+fi
 
 # don't put duplicate lines or lines starting with space in the history.
 # See bash(1) for more options
@@ -98,8 +98,11 @@ alias ll='ls -alF'
 alias la='ls -A'
 alias l='ls -CF'
 
-bind '"\e[A": history-search-backward'
-bind '"\e[B": history-search-forward'
+if [ -r "$HOME/.bashrc.local" ]; then
+    _bashrc_local_phase=bindings
+    . "$HOME/.bashrc.local"
+    unset _bashrc_local_phase
+fi
 
 # Add an "alert" alias for long running commands.  Use like so:
 #   sleep 10; alert
@@ -124,46 +127,8 @@ if ! shopt -oq posix; then
     . /etc/bash_completion
   fi
 fi
-############################## banner ######################################
-source "$HOME/MyWorks/bash/baner.sh"
-clear
-
-NOWDATE=$(date +"%m-%d-%Y")
-NOWTIME=$(date +"%r")
-########################### Adding Figlet text #############################
-
-HTbaner() {
-    # Print my Banner.
-    echo -e "********************************************"
-    echo -e "*       ╦ ╦╔╦╗╔╦╗╦  ╔╦╗┬┌─┐┌─┐┌─┐┬─┐       *"
-    echo -e "*       ╠═╣ ║ ║║║║   ║║││ ┬│ ┬├┤ ├┬┘       *"
-    echo -e "*       ╩ ╩ ╩ ╩ ╩╩═╝═╩╝┴└─┘└─┘└─┘┴└─       *"
-    echo -e "********************************************"
-    echo "Date and time is :  $NOWDATE $NOWTIME"
-    echo ""
-
-}
-
-# HTbaner | lolcat
-
-PATH=$PATH:'/software/tools/bin'
-source "$HOME/MyWorks/bash/bin/color.sh"
-source "$HOME/MyWorks/bash/bin/alias"
-
-####################### LOCAL Software folder ################################
-export MYWORK="${HOME}/MyWorks/"
-export THEMES="/software/tools/themes"
-export SOFTWARE="/software"
-
-####################### LOCAL env added BY HTMLDigger ########################
-export PATH=$PATH:"$HOME/MyWorks/bash/bin"
-export PATH=$PATH:"$HOME/tools/bin"
-
-####################### Oh-my-posh custom themes ########################
-eval "$(oh-my-posh init bash --config $THEMES/material.omp.json)"
-
-
-export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
-export PATH="$PATH:$(go env GOPATH)/bin"
+if [ -r "$HOME/.bashrc.local" ]; then
+    _bashrc_local_phase=late
+    . "$HOME/.bashrc.local"
+    unset _bashrc_local_phase
+fi

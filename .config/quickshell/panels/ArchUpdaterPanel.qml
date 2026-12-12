@@ -14,14 +14,14 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-arch-updater"
+    WlrLayershell.namespace: "qs-arch-updater"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
     // Shared theme-table grid. Keeping the header and delegate on these exact
     // tokens makes the five-part action/info block a stable right-aligned unit.
     readonly property int themeGridGap: 6
-    readonly property int themeActionsWidth: 132
+    readonly property int themeActionsWidth: 52
     readonly property int themeBehindWidth: 60
     readonly property int themeStateWidth: 60
     readonly property int themeRightBlockWidth: themeActionsWidth
@@ -36,12 +36,9 @@ PanelWindow {
     property string packageUpdateCommand: ""
     property string packageApplyProtocol: ""
     property bool packageBackendProbeResolved: false
-    readonly property bool usesOmarchyUpdater: packageUpdateBackend === "omarchy"
-    readonly property bool packageUpdateBackendAvailable: usesOmarchyUpdater
-        ? packageUpdateCommand !== ""
-        : packageUpdateBackend === "arch"
-            && packageUpdateCommand !== ""
-            && packageApplyProtocol === "2"
+    readonly property bool packageUpdateBackendAvailable: packageUpdateBackend === "arch"
+        && packageUpdateCommand !== ""
+        && packageApplyProtocol === "2"
 
     function failPackageBackendProbe() {
         if (packageUpdateBackend !== "detecting") return
@@ -81,11 +78,8 @@ PanelWindow {
                 var mode = parts[1]
                 var commandPath = parts[2]
                 var protocol = parts[3]
-                var relationOk = (backend === "omarchy" && (mode === "update" || mode === "cli")
-                        && commandPath.indexOf("/") === 0)
-                    || (backend === "arch" && mode === "apply" && commandPath.indexOf("/") === 0)
-                    || ((backend === "omarchy-broken" || backend === "unsupported")
-                        && mode === "none" && commandPath === "")
+                var relationOk = (backend === "arch" && mode === "apply" && commandPath.indexOf("/") === 0)
+                    || (backend === "unsupported" && mode === "none" && commandPath === "")
                 if (!relationOk || (protocol !== "2" && protocol !== "legacy" && protocol !== "missing"))
                     return
                 archPanel.packageUpdateBackend = backend
@@ -120,38 +114,19 @@ PanelWindow {
         command: []
     }
 
-    // Theme removal is deliberately panel-native: confirmation, progress and
-    // errors stay in this window, and no presentation terminal is spawned.
-    property string pendingRemoveName: ""
-    property bool removeBusy: false
-    property string removeError: ""
-    property bool removeCommandFinished: false
-    property int removeResultCode: -1
-    property string removeResultDetail: ""
-
+    property string aurLaunchError: ""
     Process {
-        id: themeRemoveProc
+        id: aurUpdateRunner
         command: []
-        running: false
-        stdout: StdioCollector { id: themeRemoveStdout }
-        stderr: StdioCollector { id: themeRemoveStderr }
+        stderr: StdioCollector { id: aurRunnerError }
+        onStarted: root.archVisible = false
         onExited: (exitCode) => {
-            var detail = String(themeRemoveStderr.text || themeRemoveStdout.text || "").trim()
-            if (detail !== "") detail = detail.split(/\r?\n/)[0]
-            archPanel.removeResultCode = exitCode
-            archPanel.removeResultDetail = detail
-            archPanel.removeCommandFinished = true
-            archPanel.finishThemeRemoveIfReady()
+            if (exitCode !== 0) {
+                archPanel.aurLaunchError = String(aurRunnerError.text || "").trim()
+                    || "AUR terminal or helper failed (exit " + exitCode + ")"
+                root.archVisible = true
+            }
         }
-    }
-
-    // Keep the panel-native progress state visible long enough to be perceived.
-    // The command starts immediately; only the row's final UI transition waits.
-    Timer {
-        id: themeRemoveMinimumTimer
-        interval: 300
-        repeat: false
-        onTriggered: archPanel.finishThemeRemoveIfReady()
     }
 
     // ── Theme-updates backend (this panel is the single instance in shell.qml,
@@ -222,7 +197,7 @@ PanelWindow {
 
     MouseArea {
         anchors.fill: parent
-        onClicked: archPanel.closeOrCancelRemove()
+        onClicked: root.closeArchUpdatesPanel()
     }
 
     function refreshPackagesTabState() {
@@ -240,7 +215,6 @@ PanelWindow {
         target: root
         function onArchVisibleChanged() {
             if (!root.archVisible) {
-                if (!archPanel.removeBusy) archPanel.cancelRemoveTheme()
                 return
             }
             if (root.activeUpdateTab === "packages") archPanel.refreshPackagesTabState()
@@ -306,10 +280,32 @@ PanelWindow {
         && repoOkPackages === repoUpdatePackages
         && (root.archGateState === "clean" || root.archGateState === "warn")
         && !root.archGateDegraded
-    // Omarchy owns a broader transaction (system, migrations, AUR, tooling).
-    // Its launcher is intentionally independent from this advisory package gate.
-    readonly property bool canUpdate: packageUpdateBackendAvailable
-        && (usesOmarchyUpdater || repoGateAllowsFullUpgrade)
+    readonly property bool canUpdate: packageUpdateBackendAvailable && repoGateAllowsFullUpgrade
+    function aurReviewTargets() {
+        if (!repoScanFresh || !repoScanMatchesUpdates || !repoGateComplete
+                || root.archGateDegraded || root.archGateState !== "warn") return []
+        var updates = root.archUpdates || [], targets = []
+        for (let i = 0; i < updates.length; i++) {
+            let update = updates[i]
+            if (update.source !== "aur") continue
+            let verdict = gateMap[update.name]
+            if (!verdict || verdict.repo !== "aur" || verdict.verdict !== "WARN"
+                    || verdict.old !== update.oldVer || verdict.new !== update.newVer
+                    || !/^[a-zA-Z0-9@][a-zA-Z0-9@._+-]*$/.test(update.name)) return []
+            targets.push(update.name)
+        }
+        return targets
+    }
+    readonly property var aurTargets: aurReviewTargets()
+    readonly property bool canReviewAur: aurTargets.length > 0 && !aurUpdateRunner.running
+    function launchAurReview() {
+        var targets = aurReviewTargets()
+        if (targets.length === 0 || aurUpdateRunner.running) return
+        aurLaunchError = ""
+        aurUpdateRunner.command = [packageFrontendScript, "--launch", "bash",
+            packageFrontendScript, "--aur-session"].concat(targets)
+        aurUpdateRunner.running = true
+    }
     readonly property string repoBlockReason: {
         if (repoUpdatePackages === 0) return "No pacman updates"
         if (!repoScanFresh) return "Repo upgrade blocked: refresh scan"
@@ -324,7 +320,6 @@ PanelWindow {
     readonly property string repoBlockButtonText: {
         if (packageUpdateBackend === "detecting") return "Detecting updater"
         if (packageUpdateBackend === "probe-failed") return "Updater detection failed"
-        if (packageUpdateBackend === "omarchy-broken") return "Omarchy updater missing"
         if (packageUpdateBackend === "unsupported") return "Updater unavailable"
         if (packageUpdateBackend === "arch" && packageApplyProtocol !== "2")
             return "Update shell helper"
@@ -338,9 +333,7 @@ PanelWindow {
         if (repoOkPackages !== repoUpdatePackages) return "Unverified package"
         return archPanel.repoBlockReason
     }
-    readonly property string packageUpdateButtonText: usesOmarchyUpdater
-        ? "Open Omarchy update"
-        : "Full repo upgrade (" + repoUpdatePackages + ")"
+    readonly property string packageUpdateButtonText: "Full repo upgrade (" + repoUpdatePackages + ")"
     function shellQuote(value) {
         return "'" + String(value).replace(/'/g, "'\"'\"'") + "'"
     }
@@ -350,15 +343,6 @@ PanelWindow {
             return x.length < 2 ? "0" + x : x
         }
         return "#" + h(c.r) + h(c.g) + h(c.b)
-    }
-    function themedGumConfirmEnv() {
-        return "env -u NO_COLOR"
-            + " GUM_CONFIRM_PROMPT_FOREGROUND=" + shellQuote(hexColor(root.ink))
-            + " GUM_CONFIRM_PROMPT_BACKGROUND=" + shellQuote(hexColor(root.bg))
-            + " GUM_CONFIRM_SELECTED_FOREGROUND=" + shellQuote(hexColor(root.paper))
-            + " GUM_CONFIRM_SELECTED_BACKGROUND=" + shellQuote(hexColor(root.seal))
-            + " GUM_CONFIRM_UNSELECTED_FOREGROUND=" + shellQuote(hexColor(root.ink))
-            + " GUM_CONFIRM_UNSELECTED_BACKGROUND=" + shellQuote(hexColor(root.bg))
     }
     function themedGumEnvironment() {
         return [
@@ -388,8 +372,7 @@ PanelWindow {
     readonly property string themeApplyScript: Quickshell.env("HOME") + "/.config/quickshell/bin/qs-theme-apply-update.sh"
 
     function launchThemeTerminal(inner) {
-        panelUpdateRunner.command = ["bash", "-c",
-            "omarchy-launch-floating-terminal-with-presentation " + shellQuote(inner)]
+        panelUpdateRunner.command = [packageFrontendScript, "--launch", "bash", "-c", inner]
         root.archVisible = false
         panelUpdateRunner.running = false
         panelUpdateRunner.running = true
@@ -434,148 +417,9 @@ PanelWindow {
             + shellQuote(themeCheckScript) + "; exit $rc")
     }
 
-    function themeNameFromRepoUrl(repoUrl) {
-        var value = String(repoUrl || "").trim()
-        if (value === "") return ""
-        if (value.indexOf("://") < 0 && /^[^/:]+@[^:]+:.+/.test(value))
-            value = value.substring(value.indexOf(":") + 1)
-        value = value.replace(/[?#].*$/, "")
-        var slash = value.lastIndexOf("/")
-        var base = slash >= 0 ? value.substring(slash + 1) : value
-        return base.replace(/\.git$/i, "")
-                   .replace(/^omarchy-/i, "")
-                   .replace(/-theme$/i, "")
-                   .toLowerCase()
-    }
-
-    function isSupportedThemeRepoUrl(repoUrl) {
-        var value = String(repoUrl || "").trim()
-        return /^https:\/\/[^\s]+$/i.test(value)
-            || /^ssh:\/\/[^\s]+$/i.test(value)
-            || /^git@[^\s:]+:[^\s]+$/.test(value)
-    }
-
-    function canReinstallTheme(t) {
-        t = t || {}
-        var name = String(t.name || "")
-        var repoUrl = String(t.remoteUrl || "")
-        return !root.themeUpdChecking
-            && /^[A-Za-z0-9._-]+$/.test(name)
-            && isSupportedThemeRepoUrl(repoUrl)
-            && themeNameFromRepoUrl(repoUrl) === name.toLowerCase()
-    }
-
-    // Reinstall the selected row from the exact origin URL recorded by the last
-    // theme scan. shellQuote keeps the git URL an argument, never shell syntax.
-    function reinstallTheme(name, repoUrl) {
-        if (root.themeUpdChecking) return
-        if (!/^[A-Za-z0-9._-]+$/.test(name || "")) return
-        if (!isSupportedThemeRepoUrl(repoUrl)) return
-        if (themeNameFromRepoUrl(repoUrl) !== String(name).toLowerCase()) return
-        launchThemeTerminal("set +e; omarchy theme install " + shellQuote(repoUrl) + "; rc=$?; "
-            + "if [ \"$rc\" -eq 0 ]; then " + shellQuote(themeCheckScript)
-            + "; fi; exit \"$rc\"")
-    }
-
-    // A successful remove is already authoritative local information. Update the
-    // published model/cache directly instead of blocking on 79+ network probes;
-    // the explicit "Check themes" action remains the full remote refresh.
-    function publishRemovedTheme(name) {
-        var list = root.themeUpdList || []
-        var next = []
-        var removed = null
-        for (var i = 0; i < list.length; i++) {
-            var item = list[i] || {}
-            if (String(item.name || "") === name) removed = item
-            else next.push(item)
-        }
-
-        root.themeUpdList = next
-        root.themeUpdTotal = Math.max(0, root.themeUpdTotal - 1)
-        if (removed && removed.state !== "unreachable")
-            root.themeUpdReachable = Math.max(0, root.themeUpdReachable - 1)
-        if (removed && Number(removed.behind || 0) > 0)
-            root.themeUpdOutdated = Math.max(0, root.themeUpdOutdated - 1)
-        if (removed && removed.state === "local-edits" && Number(removed.behind || 0) > 0)
-            root.themeUpdLocalEdits = Math.max(0, root.themeUpdLocalEdits - 1)
-        if (removed && removed.current) root.themeUpdCurrentStale = false
-
-        try {
-            var state = JSON.parse(themeState.text())
-            state.total = root.themeUpdTotal
-            state.reachable = root.themeUpdReachable
-            state.outdated = root.themeUpdOutdated
-            state.localEdits = root.themeUpdLocalEdits
-            state.currentStale = root.themeUpdCurrentStale
-            state.themes = next
-            themeState.setText(JSON.stringify(state))
-        } catch (e) {
-            // The live model is already correct. A later explicit scan repairs an
-            // absent or malformed cache without delaying this local operation.
-        }
-    }
-
-    // Removal is row-specific and gated by inline Remove/Cancel actions before
-    // Omarchy receives the validated theme name.
-    function removeTheme(name) {
-        if (root.themeUpdChecking || removeBusy) return
-        if (!/^[A-Za-z0-9._-]+$/.test(name || "")) return
-        pendingRemoveName = String(name)
-        removeError = ""
-    }
-
-    function cancelRemoveTheme() {
-        if (removeBusy) return
-        pendingRemoveName = ""
-        removeError = ""
-    }
-
-    function confirmRemoveTheme() {
-        if (removeBusy || root.themeUpdChecking) return
-        var name = String(pendingRemoveName || "")
-        if (!/^[A-Za-z0-9._-]+$/.test(name)) {
-            removeError = "Invalid theme name"
-            return
-        }
-
-        removeError = ""
-        removeBusy = true
-        removeCommandFinished = false
-        removeResultCode = -1
-        removeResultDetail = ""
-        themeRemoveMinimumTimer.restart()
-        themeRemoveProc.command = ["omarchy", "theme", "remove", name]
-        themeRemoveProc.running = true
-    }
-
-    function finishThemeRemoveIfReady() {
-        if (!removeBusy || !removeCommandFinished || themeRemoveMinimumTimer.running) return
-
-        var removedName = pendingRemoveName
-        removeBusy = false
-        if (removeResultCode === 0) {
-            publishRemovedTheme(removedName)
-            pendingRemoveName = ""
-            removeError = ""
-            return
-        }
-
-        removeError = removeResultDetail !== ""
-            ? removeResultDetail
-            : "Remove failed (exit " + removeResultCode + ")"
-    }
-
-    function closeOrCancelRemove() {
-        if (pendingRemoveName !== "") {
-            cancelRemoveTheme()
-            return
-        }
-        root.closeArchUpdatesPanel()
-    }
-
     function viewThemeChanges(name) {
         if (!/^[A-Za-z0-9._-]+$/.test(name)) return
-        var dir = Quickshell.env("HOME") + "/.config/omarchy/themes/" + name
+        var dir = Quickshell.env("HOME") + "/.config/quickshell/themes/" + name
         var git = "git -C " + shellQuote(dir)
                 + " -c core.fsmonitor="
                 + " -c core.hooksPath=/dev/null"
@@ -588,24 +432,6 @@ PanelWindow {
                   + "echo; echo 'Changed files:'; "
                   + git + " --no-pager diff --no-ext-diff --no-textconv --stat HEAD..'@{upstream}' || true"
         launchThemeTerminal(inner)
-    }
-
-    // Re-apply the CURRENT theme (a separate, explicit action). A pinned update
-    // only advances the theme's REPO; the live copy under current/theme is a
-    // generated copy, so it stays stale until re-applied. Reads the name from
-    // disk — no user-controlled string reaches the shell.
-    function reapplyCurrentTheme() {
-        var nameFile = root.themeNamePath
-        var omarchyPath = root.omarchyInstallRoot || (Quickshell.env("HOME") + "/.local/share/omarchy")
-        var inner = "n=$(tr -d '[:space:]' < " + shellQuote(nameFile) + "); "
-                  + "[ -n \"$n\" ] || { echo 'no current theme'; exit 1; }; "
-                  + themedGumConfirmEnv() + " gum confirm " + shellQuote("Re-apply the current theme to pick up its update?")
-                  + " && OMARCHY_PATH=" + shellQuote(omarchyPath) + " omarchy-theme-set \"$n\""
-        panelUpdateRunner.command = ["bash", "-c",
-            "omarchy-launch-floating-terminal-with-presentation " + shellQuote(inner)]
-        root.archVisible = false
-        panelUpdateRunner.running = false
-        panelUpdateRunner.running = true
     }
 
     // Reusable scroll-position thumb for the update lists: appears ONLY when the
@@ -681,7 +507,7 @@ PanelWindow {
 
         Keys.onPressed: function(event) {
             if (event.key === Qt.Key_Escape) {
-                archPanel.closeOrCancelRemove();
+                root.closeArchUpdatesPanel();
                 event.accepted = true;
             }
         }
@@ -721,7 +547,7 @@ PanelWindow {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: archPanel.closeOrCancelRemove()
+                        onClicked: root.closeArchUpdatesPanel()
                     }
                 }
                 Row {
@@ -887,8 +713,7 @@ PanelWindow {
                     }
                     return p.join(' <font color="' + hx(root.sumi) + '">·</font> ')
                 }
-                onLinkActivated: Quickshell.execDetached(["bash", "-c",
-                    "omarchy-launch-floating-terminal-with-presentation 'less ~/.local/share/qs-aur-blacklist.txt'"])
+                onLinkActivated: archPanel.launchThemeTerminal("less \"$HOME/.local/share/qs-aur-blacklist.txt\"")
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.NoButton   // cursor only — the Text handles the link click
@@ -903,6 +728,27 @@ PanelWindow {
                 visible: root.archGateFail > 0
                 width: parent.width
                 text: "⚠ installed copy may be compromised — run the infection checker"
+                color: root.seal
+                font.family: root.mono; font.pixelSize: 10
+                wrapMode: Text.WordWrap
+            }
+
+            UiText {
+                visible: archPanel.aurLaunchError !== ""
+                width: parent.width
+                text: archPanel.aurLaunchError
+                color: root.seal
+                font.family: root.mono; font.pixelSize: 10
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+
+            UiText {
+                visible: archPanel.aurReviewPackages > 0 && !archPanel.canReviewAur
+                    && !aurUpdateRunner.running
+                width: parent.width
+                text: "AUR review unavailable: refresh the scan and resolve blocked packages or limited protection."
                 color: root.seal
                 font.family: root.mono; font.pixelSize: 10
                 wrapMode: Text.WordWrap
@@ -1074,8 +920,6 @@ PanelWindow {
                     }
                 }
 
-                // Update — Omarchy owns its full pipeline when present; plain Arch
-                // keeps the checked all-or-nothing repository transaction.
                 Rectangle {
                     width: (parent.width - 8 * (archPanel.btnCount - 1)) / archPanel.btnCount
                     height: 28; radius: root.tileRadius
@@ -1101,52 +945,41 @@ PanelWindow {
                         enabled: archPanel.canUpdate
                         cursorShape: archPanel.canUpdate ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
-                            var command = [archPanel.packageUpdateCommand]
-                            if (archPanel.usesOmarchyUpdater) {
-                                if (archPanel.packageUpdateMode === "cli") command.push("update")
-                            } else {
-                                command.push(
-                                    "--run",
-                                    root.archScanId,
-                                    root.archScanHash,
-                                    String(root.archScanSystemCount),
-                                    String(root.archScanCheckedEpoch),
-                                    String(archPanel.aurReviewPackages)
-                                )
-                            }
+                            var command = [archPanel.packageUpdateCommand, "--run",
+                                root.archScanId, root.archScanHash,
+                                String(root.archScanSystemCount),
+                                String(root.archScanCheckedEpoch),
+                                String(archPanel.aurReviewPackages)]
                             archPanel.launchPackageUpdate(command)
                         }
                     }
                 }
 
-                // Review — AUR needs a manual PKGBUILD look; this view installs nothing.
                 Rectangle {
                     visible: archPanel.aurReviewPackages > 0
                     width: (parent.width - 8 * (archPanel.btnCount - 1)) / archPanel.btnCount
                     height: 28; radius: root.tileRadius
+                    opacity: archPanel.canReviewAur ? 1.0 : 0.45
                     color: reviewMa.containsMouse ? root.fillHover : root.fillIdle
                     border.color: reviewMa.containsMouse ? root.seal : root.sep
                     border.width: 1
                     Behavior on color { ColorAnimation { duration: 120 } }
                     UiText {
                         anchors.centerIn: parent
-                        text: "Review " + archPanel.aurReviewPackages + " AUR"
+                        text: aurUpdateRunner.running ? "AUR terminal open" : "Review " + archPanel.aurReviewPackages + " AUR"
                         color: reviewMa.containsMouse ? root.seal : root.ink
                         font.family: root.mono; font.pixelSize: 11
+                        width: parent.width - 8
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
                     }
                     MouseArea {
                         id: reviewMa
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            // Display-only: list AUR updates, install nothing.
-                            panelUpdateRunner.command = ["bash", "-c",
-                                "omarchy-launch-floating-terminal-with-presentation 'echo \"AUR review — no packages are installed by this view.\"; echo; AUR=$(command -v paru || command -v yay || echo yay); \"$AUR\" -Qum; echo; echo \"Review each PKGBUILD before building these manually.\"'"];
-                            root.archVisible = false;
-                            panelUpdateRunner.running = false;
-                            panelUpdateRunner.running = true;
-                        }
+                        enabled: archPanel.canReviewAur
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: archPanel.launchAurReview()
                     }
                 }
             }
@@ -1184,52 +1017,13 @@ PanelWindow {
                 }
 
                 UiText {
-                    visible: archPanel.removeError !== ""
+                    visible: root.themeUpdCurrentStale
                     width: parent.width
-                    text: "Remove failed · " + archPanel.removeError
-                    color: root.seal
+                    text: "Current theme has updates. Reapply it using the theme picker."
+                    color: root.inkDeep
                     font.family: root.mono
                     font.pixelSize: 10
                     elide: Text.ElideRight
-                }
-
-                // ── current theme became stale after its repo advanced ──
-                Item {
-                    visible: root.themeUpdCurrentStale
-                    width: parent.width
-                    height: 18
-                    UiText {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 84
-                        text: "⟳ current theme updated — live copy is stale"
-                        color: root.inkDeep
-                        font.family: root.mono; font.pixelSize: 10
-                        elide: Text.ElideRight
-                    }
-                    Rectangle {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.verticalCenterOffset: -2   // match the update chip: onto the text's optical centre
-                        width: 78; height: 18; radius: root.tileRadius
-                        color: reapplyMa.containsMouse ? root.fillHover : root.fillIdle
-                        border.color: reapplyMa.containsMouse ? root.seal : root.sep
-                        border.width: 1
-                        Behavior on color { ColorAnimation { duration: 120 } }
-                        UiText {
-                            anchors.centerIn: parent
-                            text: "Re-apply"
-                            color: reapplyMa.containsMouse ? root.seal : root.ink
-                            font.family: root.mono; font.pixelSize: 9
-                        }
-                        MouseArea {
-                            id: reapplyMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: archPanel.reapplyCurrentTheme()
-                        }
-                    }
                 }
 
                 // ── column headers ──
@@ -1237,7 +1031,6 @@ PanelWindow {
                     width: parent.width
                     spacing: archPanel.themeGridGap
                     UiText { width: parent.width - archPanel.themeRightBlockWidth - archPanel.themeGridGap; text: "Theme";  color: Qt.rgba(root.ink.r,root.ink.g,root.ink.b,0.6); font.family: root.mono; font.pixelSize: 10; font.letterSpacing: 1 }
-                    // Intentionally blank: row actions (update, reinstall, remove).
                     Item { width: archPanel.themeActionsWidth; height: 1 }
                     UiText { width: archPanel.themeBehindWidth; text: "Behind"; color: Qt.rgba(root.ink.r,root.ink.g,root.ink.b,0.6); font.family: root.mono; font.pixelSize: 10; font.letterSpacing: 1 }
                     UiText { width: archPanel.themeStateWidth; text: "State"; color: Qt.rgba(root.ink.r,root.ink.g,root.ink.b,0.6); font.family: root.mono; font.pixelSize: 10; font.letterSpacing: 1 }
@@ -1301,14 +1094,6 @@ PanelWindow {
                                 // A per-theme update is pinned to the commit saved by the last
                                 // scan. Local-edits/unreachable/old-schema rows stay review-only.
                                 readonly property bool canPull: archPanel.isPinnedThemeUpdate(modelData)
-                                readonly property bool canReinstall: archPanel.canReinstallTheme(modelData)
-                                readonly property bool canRemove: !root.themeUpdChecking
-                                    && /^[A-Za-z0-9._-]+$/.test(modelData.name || "")
-                                readonly property bool confirmingRemove:
-                                    archPanel.pendingRemoveName === String(modelData.name || "")
-                                readonly property bool removeFlowIdle:
-                                    archPanel.pendingRemoveName === ""
-
                                 width: parent.width
                                 height: 22
 
@@ -1327,185 +1112,38 @@ PanelWindow {
                                     Item {
                                         width: archPanel.themeActionsWidth
                                         height: 22
-
-                                        Row {
-                                            anchors.right: parent.right
+                                        Rectangle {
+                                            id: primaryAction
+                                            visible: themeRow.canPull
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: themeRow.confirmingRemove ? 132 : 100
-                                            height: parent.height
-                                            spacing: 4
-
-                                            // Slot 1: normal update, or the explicit inline remove
-                                            // confirmation. The fixed outer action area keeps the
-                                            // following information columns aligned in every state.
-                                            Item {
-                                                width: themeRow.confirmingRemove
-                                                    ? archPanel.removeBusy ? 108 : 52
-                                                    : 52
-                                                height: 22
-                                                Rectangle {
-                                                    id: primaryAction
-                                                    readonly property bool actionEnabled: themeRow.confirmingRemove
-                                                        ? !archPanel.removeBusy && !root.themeUpdChecking
-                                                        : themeRow.removeFlowIdle && themeRow.canPull
-                                                    visible: themeRow.confirmingRemove
-                                                        || (themeRow.removeFlowIdle && themeRow.canPull)
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    anchors.verticalCenterOffset: -2
-                                                    width: parent.width; height: 18; radius: root.tileRadius
-                                                    color: (primaryMa.containsMouse && actionEnabled)
-                                                        ? root.fillPrimaryHover : root.seal
-                                                    opacity: archPanel.removeBusy && themeRow.confirmingRemove ? 0.65 : 1.0
-                                                    Behavior on color { ColorAnimation { duration: 100 } }
-                                                    TooltipMixin {
-                                                        id: primaryTip
-                                                        root: archPanel.root
-                                                        owner: primaryAction
-                                                        text: themeRow.confirmingRemove
-                                                            ? archPanel.removeBusy
-                                                                ? "Removing theme · " + modelData.name
-                                                                : archPanel.removeError !== ""
-                                                                    ? "Retry removal · " + archPanel.removeError
-                                                                    : "Confirm removal · " + modelData.name
-                                                            : "Update theme · " + modelData.name
-                                                    }
-                                                    UiText {
-                                                        anchors.centerIn: parent
-                                                        text: themeRow.confirmingRemove
-                                                            ? archPanel.removeBusy ? "removing…"
-                                                                : archPanel.removeError !== "" ? "retry" : "remove"
-                                                            : "update"
-                                                        color: root.paper
-                                                        font.family: root.mono
-                                                        font.pixelSize: 9
-                                                    }
-                                                    MouseArea {
-                                                        id: primaryMa
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        enabled: primaryAction.actionEnabled
-                                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                                        onEntered: primaryTip.show()
-                                                        onExited: primaryTip.hide()
-                                                        onClicked: {
-                                                            primaryTip.hide()
-                                                            if (themeRow.confirmingRemove)
-                                                                archPanel.confirmRemoveTheme()
-                                                            else
-                                                                archPanel.updateOneTheme(modelData.name)
-                                                        }
-                                                    }
-                                                }
+                                            anchors.verticalCenterOffset: -2
+                                            width: parent.width
+                                            height: 18
+                                            radius: root.tileRadius
+                                            color: primaryMa.containsMouse ? root.fillPrimaryHover : root.seal
+                                            TooltipMixin {
+                                                id: primaryTip
+                                                root: archPanel.root
+                                                owner: primaryAction
+                                                text: "Update theme · " + modelData.name
                                             }
-
-                                            // Slot 2 becomes a text button matching Remove while
-                                            // armed. Once removal starts, the progress button uses
-                                            // both text slots until the command finishes.
-                                            Rectangle {
-                                                id: secondaryAction
-                                                readonly property bool actionEnabled: themeRow.confirmingRemove
-                                                    ? !archPanel.removeBusy
-                                                    : themeRow.removeFlowIdle && themeRow.canReinstall
-                                                visible: !themeRow.confirmingRemove || !archPanel.removeBusy
-                                                width: themeRow.confirmingRemove ? 52 : 20
-                                                height: 18; radius: root.tileRadius
-                                                color: themeRow.confirmingRemove
-                                                    ? (secondaryMa.containsMouse && actionEnabled)
-                                                        ? root.fillPrimaryHover : root.seal
-                                                    : (secondaryMa.containsMouse && actionEnabled)
-                                                        ? root.fillHover : "transparent"
-                                                opacity: actionEnabled ? 1.0 : 0.28
-                                                Behavior on color { ColorAnimation { duration: 100 } }
-                                                TooltipMixin {
-                                                    id: secondaryTip
-                                                    root: archPanel.root
-                                                    owner: secondaryAction
-                                                    text: themeRow.confirmingRemove
-                                                        ? "Cancel removal · " + modelData.name
-                                                        : "Reinstall theme · " + modelData.name
-                                                }
-                                                UiText {
-                                                    anchors.centerIn: parent
-                                                    visible: themeRow.confirmingRemove
-                                                    text: "cancel"
-                                                    color: root.paper
-                                                    font.family: root.mono
-                                                    font.pixelSize: 9
-                                                }
-                                                IconText {
-                                                    anchors.centerIn: parent
-                                                    visible: !themeRow.confirmingRemove
-                                                    text: "\uE5D5"
-                                                    color: secondaryMa.containsMouse && secondaryAction.actionEnabled
-                                                        ? root.seal : root.sumi
-                                                    font.pixelSize: 14
-                                                }
-                                                MouseArea {
-                                                    id: secondaryMa
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    enabled: secondaryAction.actionEnabled
-                                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                                    onEntered: secondaryTip.show()
-                                                    onExited: secondaryTip.hide()
-                                                    onClicked: {
-                                                        secondaryTip.hide()
-                                                        if (themeRow.confirmingRemove)
-                                                            archPanel.cancelRemoveTheme()
-                                                        else
-                                                            archPanel.reinstallTheme(modelData.name, modelData.remoteUrl)
-                                                    }
-                                                }
+                                            UiText {
+                                                anchors.centerIn: parent
+                                                text: "update"
+                                                color: root.paper
+                                                font.family: root.mono
+                                                font.pixelSize: 9
                                             }
-
-                                            // Slot 3 is trash normally; while armed it keeps the
-                                            // reinstall action to the right of Cancel.
-                                            Rectangle {
-                                                id: tertiaryAction
-                                                readonly property bool actionEnabled: themeRow.confirmingRemove
-                                                    ? !archPanel.removeBusy && themeRow.canReinstall
-                                                    : themeRow.removeFlowIdle && themeRow.canRemove
-                                                width: 20; height: 18; radius: root.tileRadius
-                                                color: {
-                                                    if (!tertiaryMa.containsMouse || !actionEnabled) return "transparent"
-                                                    if (themeRow.confirmingRemove) return root.fillHover
-                                                    return Qt.rgba(root.sealRaw.r, root.sealRaw.g, root.sealRaw.b, root.fillHoverAlpha)
-                                                }
-                                                opacity: actionEnabled ? 1.0 : 0.28
-                                                Behavior on color { ColorAnimation { duration: 100 } }
-                                                TooltipMixin {
-                                                    id: tertiaryTip
-                                                    root: archPanel.root
-                                                    owner: tertiaryAction
-                                                    text: themeRow.confirmingRemove
-                                                        ? "Reinstall theme · " + modelData.name
-                                                        : "Remove theme · " + modelData.name
-                                                }
-                                                IconText {
-                                                    anchors.centerIn: parent
-                                                    text: themeRow.confirmingRemove ? "\uE5D5" : "\uE872"
-                                                    color: tertiaryMa.containsMouse && tertiaryAction.actionEnabled
-                                                        ? themeRow.confirmingRemove ? root.seal : root.sealRaw
-                                                        : root.sumi
-                                                    font.pixelSize: themeRow.confirmingRemove ? 14 : 13
-                                                }
-                                                MouseArea {
-                                                    id: tertiaryMa
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    enabled: tertiaryAction.actionEnabled
-                                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                                    onEntered: tertiaryTip.show()
-                                                    onExited: tertiaryTip.hide()
-                                                    onClicked: {
-                                                        tertiaryTip.hide()
-                                                        if (themeRow.confirmingRemove) {
-                                                            archPanel.cancelRemoveTheme()
-                                                            archPanel.reinstallTheme(modelData.name, modelData.remoteUrl)
-                                                        } else {
-                                                            archPanel.removeTheme(modelData.name)
-                                                        }
-                                                    }
+                                            MouseArea {
+                                                id: primaryMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onEntered: primaryTip.show()
+                                                onExited: primaryTip.hide()
+                                                onClicked: {
+                                                    primaryTip.hide()
+                                                    archPanel.updateOneTheme(modelData.name)
                                                 }
                                             }
                                         }

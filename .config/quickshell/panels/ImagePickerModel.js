@@ -8,11 +8,31 @@ function labelForPath(path) {
   return nameForPath(path).replace(/[-_]+/g, " ").replace(/\b\w/g, function(m) { return m.toUpperCase() })
 }
 function preparePresetsCommand(home, root) {
-  var themes = home + (root.useAetherPalette ? "/.config/aether/themes" : "/.config/omarchy/themes")
+  var themes = home + "/.config/quickshell/themes"
   var args = ["python3", home + "/.config/quickshell/services/wallpaper-theme.py", "prepare-presets",
-              root.omarchyCurrentRoot + "/theme", home + "/.config/aether/theme", themes,
-              root.currentBackgroundPath].concat(root.wallpaperSourcePaths || [])
+              root.themeRoot, themes,
+              ""].concat(root.wallpaperSourcePaths || [])
   return args.map(function(value) { return "'" + String(value).replace(/'/g, "'\\''") + "'" }).join(" ")
+}
+function currentWallpaperForOutput(text, screenName) {
+  var rows = String(text || "").split("\n"), fallback = ""
+  var marker = "currently displaying: image: "
+  for (var index = 0; index < rows.length; index++) {
+    var position = rows[index].indexOf(marker)
+    if (position < 0) continue
+    var path = rows[index].substring(position + marker.length).trim()
+    if (!fallback) fallback = path
+    if (screenName && rows[index].indexOf(": " + screenName + ":") >= 0) return path
+  }
+  return fallback
+}
+function themeRowsInRoots(text, home) {
+  var roots = [home + "/.config/aether/themes/", home + "/.config/quickshell/themes/"]
+  return String(text || "").split("\n").every(function(row) {
+    if (!row) return true
+    var directory = row.split("\t")[2] || ""
+    return roots.some(function(root) { return directory.indexOf(root) === 0 })
+  })
 }
 function paletteForText(text) {
   var colors = {}, result = [], lines = String(text || "").split("\n")

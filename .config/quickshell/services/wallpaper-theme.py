@@ -56,7 +56,7 @@ def generate(wallpaper, template, themes, mode, palette=None, name=None):
         raise ValueError("Wallpaper is not a file")
     colors_file = template / "colors.toml"
     if not colors_file.is_file():
-        raise ValueError("Current Omarchy theme has no colors.toml to use as a template")
+        raise ValueError("Current theme has no colors.toml to use as a template")
     old_colors = tomllib.loads(colors_file.read_text(encoding="utf-8"))
     if palette is None:
         with tempfile.TemporaryDirectory(prefix="qs-matugen-") as temporary:
@@ -163,13 +163,11 @@ def prepare_presets(template, wallpaper, themes):
                 continue
 
 
-def prepare_available_presets(template, fallback, current, roots, themes):
+def prepare_available_presets(template, current, roots, themes):
     themes = Path(themes).expanduser()
     if all((themes / name).exists() or (themes / name).is_symlink() for name in PRESETS):
         return
     template = Path(template).expanduser()
-    if not (template / "colors.toml").is_file():
-        template = Path(fallback).expanduser()
     current = Path(current).expanduser()
     if current.is_file():
         wallpaper = current.resolve()
@@ -284,68 +282,45 @@ def aether_executable():
     return None
 
 
-def apply_wallpaper(wallpaper, install_root):
+def apply_wallpaper(wallpaper):
     image = Path(wallpaper).expanduser().resolve(strict=True)
     if not image.is_file():
         raise ValueError("Wallpaper is not a file")
-    executable = shutil.which("omarchy-theme-bg-set")
+    executable = shutil.which("awww")
     if not executable:
-        candidate = Path(install_root) / "bin" / "omarchy-theme-bg-set"
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            executable = str(candidate)
-    if executable:
-        environment = os.environ.copy()
-        environment["OMARCHY_PATH"] = install_root
-        environment["PATH"] = str(Path(install_root) / "bin") + os.pathsep + environment.get("PATH", "")
-        subprocess.run([executable, str(image)], check=True, capture_output=True, text=True, env=environment)
-    else:
-        executable = shutil.which("awww")
-        if not executable:
-            raise ValueError("No supported wallpaper command found (omarchy-theme-bg-set or awww)")
-        subprocess.run([executable, "img", str(image)], check=True, capture_output=True, text=True)
+        raise ValueError("No supported wallpaper command found (awww)")
+    subprocess.run([executable, "img", str(image)], check=True, capture_output=True, text=True)
 
 
-def apply_directory(directory, install_root, wallpaper=""):
+def apply_directory(directory, wallpaper=""):
     directory = Path(directory).expanduser().resolve(strict=True)
     colors_file = directory / "colors.toml"
     colors = tomllib.loads(colors_file.read_text(encoding="utf-8"))
-    executable = shutil.which("omarchy-theme-set")
-    if not executable:
-        candidate = Path(install_root) / "bin" / "omarchy-theme-set"
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            executable = str(candidate)
-    aether_root = (Path.home() / ".config/aether/themes").resolve()
-    if directory.parent == aether_root or not executable:
-        aether = aether_executable()
-        if not aether:
-            raise ValueError("Neither omarchy-theme-set nor Aether is installed or executable")
-        command = [aether, "--import-colors-toml", str(colors_file)]
-        background_dir = directory / "backgrounds"
-        selected = Path(wallpaper).resolve(strict=True) if wallpaper else None
-        if selected and selected.parent != background_dir.resolve():
-            selected = next((path for path in sorted(background_dir.glob("*"))
-                             if path.is_file() and path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}), None)
-        if selected:
-            command.extend(["--wallpaper", str(selected)])
-        result = subprocess.run(command, check=True, capture_output=True, text=True)
-        if "Theme applied successfully" not in result.stdout:
-            raise ValueError("Aether did not confirm the theme was applied")
-    else:
-        environment = os.environ.copy()
-        environment["OMARCHY_PATH"] = install_root
-        environment["PATH"] = str(Path(install_root) / "bin") + os.pathsep + environment.get("PATH", "")
-        subprocess.run([executable, directory.name], check=True, capture_output=True, text=True, env=environment)
+    aether = aether_executable()
+    if not aether:
+        raise ValueError("Aether is not installed or executable")
+    command = [aether, "--import-colors-toml", str(colors_file)]
+    background_dir = directory / "backgrounds"
+    selected = Path(wallpaper).resolve(strict=True) if wallpaper else None
+    if selected and selected.parent != background_dir.resolve():
+        selected = next((path for path in sorted(background_dir.glob("*"))
+                         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS), None)
+    if selected:
+        command.extend(["--wallpaper", str(selected)])
+    result = subprocess.run(command, check=True, capture_output=True, text=True)
+    if "Theme applied successfully" not in result.stdout:
+        raise ValueError("Aether did not confirm the theme was applied")
     return {"name": directory.name, "colors": colors}
 
 
-def apply(name, themes, install_root):
+def apply(name, themes):
     if not re.fullmatch(r"wallpaper-[0-9a-f]{12}", name):
         raise ValueError("Invalid generated theme name")
     if not (Path(themes).expanduser() / name / "quickshell-preview.json").is_file():
         raise ValueError("Generated theme is no longer available")
     directory = Path(themes).expanduser() / name
     manifest = json.loads((directory / "quickshell-preview.json").read_text(encoding="utf-8"))
-    return apply_directory(directory, install_root, manifest.get("wallpaper", ""))
+    return apply_directory(directory, manifest.get("wallpaper", ""))
 
 
 def main():
@@ -367,21 +342,17 @@ def main():
     list_parser.add_argument("themes")
     presets_parser = commands.add_parser("prepare-presets")
     presets_parser.add_argument("template")
-    presets_parser.add_argument("fallback")
     presets_parser.add_argument("themes")
     presets_parser.add_argument("current")
     presets_parser.add_argument("roots", nargs="*")
     apply_parser = commands.add_parser("apply")
     apply_parser.add_argument("name")
     apply_parser.add_argument("themes")
-    apply_parser.add_argument("install_root")
     picker_parser = commands.add_parser("apply-picker")
     picker_parser.add_argument("directory")
-    picker_parser.add_argument("install_root")
     picker_parser.add_argument("wallpaper")
     wallpaper_parser = commands.add_parser("apply-wallpaper")
     wallpaper_parser.add_argument("wallpaper")
-    wallpaper_parser.add_argument("install_root")
     arguments = parser.parse_args()
     try:
         if arguments.action in {"generate", "generate-missing"}:
@@ -402,14 +373,14 @@ def main():
         elif arguments.action == "list":
             print(json.dumps(list_previews(arguments.themes)))
         elif arguments.action == "prepare-presets":
-            prepare_available_presets(arguments.template, arguments.fallback, arguments.current,
+            prepare_available_presets(arguments.template, arguments.current,
                                       arguments.roots, arguments.themes)
         elif arguments.action == "apply":
-            print(json.dumps(apply(arguments.name, arguments.themes, arguments.install_root)))
+            print(json.dumps(apply(arguments.name, arguments.themes)))
         elif arguments.action == "apply-wallpaper":
-            apply_wallpaper(arguments.wallpaper, arguments.install_root)
+            apply_wallpaper(arguments.wallpaper)
         else:
-            print(json.dumps(apply_directory(arguments.directory, arguments.install_root, arguments.wallpaper)))
+            print(json.dumps(apply_directory(arguments.directory, arguments.wallpaper)))
     except (OSError, ValueError, KeyError, shutil.Error, subprocess.CalledProcessError) as error:
         detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
         print(detail, file=sys.stderr)

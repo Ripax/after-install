@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -13,27 +12,15 @@ PanelWindow {
     readonly property var theme: variantHost.activeItem ? variantHost.activeItem.settingsTheme : null
     property int page: 0
     readonly property string themeGenerator: Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py"
-    readonly property string generatedThemes: Quickshell.env("HOME") + "/.config/omarchy/themes"
-    property string wallpaperPath: ""
-    property string generationMode: "dark"
-    property var previews: []
-    property var selectedPreview: null
-    property string previewMessage: ""
-    property bool previewError: false
+    readonly property string generatedThemes: Quickshell.env("HOME") + "/.config/quickshell/themes"
     property string batchMessage: ""
     property bool batchError: false
     property bool batchPending: false
-    property bool listPending: false
     property bool awaitingWallpaperSources: false
-    readonly property bool themeBusy: generateProcess.running || listProcess.running || applyProcess.running
 
-    function reloadPreviews() {
-        if (listProcess.running) listPending = true
-        else listProcess.running = true
-    }
     function generateMissing() {
         if (!theme) return
-        if (!theme.omarchyCurrentRootResolved || batchProcess.running) {
+        if (batchProcess.running) {
             batchPending = true
             return
         }
@@ -41,38 +28,10 @@ PanelWindow {
         batchError = false
         batchMessage = "Checking wallpaper themes..."
         batchProcess.command = ["python3", themeGenerator, "generate-missing",
-                                theme.omarchyCurrentRoot + "/theme", generatedThemes]
+                                theme.themeRoot, generatedThemes]
                                 .concat(theme.wallpaperSourcePaths)
-                                .concat(["--mode", generationMode, "--fallback-template",
-                                         Quickshell.env("HOME") + "/.config/aether/theme"])
+                                .concat(["--mode", "dark"])
         batchProcess.running = true
-    }
-    function selectPreview(name) {
-        for (let index = 0; index < previews.length; index++) {
-            if (previews[index].name === name) {
-                selectedPreview = previews[index]
-                return
-            }
-        }
-        selectedPreview = previews.length ? previews[0] : null
-    }
-    function generatePreview() {
-        if (themeBusy || !theme || !wallpaperPath) return
-        previewError = false
-        previewMessage = "Generating preview..."
-        generateProcess.command = ["python3", themeGenerator, "generate", wallpaperPath,
-                                   theme.omarchyCurrentRoot + "/theme", generatedThemes,
-                                   "--mode", generationMode, "--fallback-template",
-                                   Quickshell.env("HOME") + "/.config/aether/theme"]
-        generateProcess.running = true
-    }
-    function applyPreview() {
-        if (themeBusy || !theme || !selectedPreview) return
-        previewError = false
-        previewMessage = "Applying theme..."
-        applyProcess.command = ["python3", themeGenerator, "apply", selectedPreview.name,
-                                generatedThemes, theme.omarchyInstallRoot]
-        applyProcess.running = true
     }
 
     function open() {
@@ -82,7 +41,6 @@ PanelWindow {
         if (!theme.activateFocusedPopupScreen()) return
         visible = true
         awaitingWallpaperSources = !theme.currentThemeName
-        reloadPreviews()
         generateMissing()
     }
     function close() { visible = false; awaitingWallpaperSources = false }
@@ -101,22 +59,6 @@ PanelWindow {
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     visible: false
 
-    FileDialog {
-        id: wallpaperDialog
-        title: "Choose wallpaper"
-        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)", "All files (*)"]
-        onAccepted: {
-            var value = String(selectedFile)
-            if (value.indexOf("file://") === 0) {
-                panel.wallpaperPath = decodeURIComponent(value.substring(7))
-                panel.previewMessage = ""
-            } else {
-                panel.previewError = true
-                panel.previewMessage = "Choose a local image file."
-            }
-        }
-    }
-
     Process {
         id: batchProcess
         stdout: StdioCollector { id: batchOutput; waitForEnd: true }
@@ -133,106 +75,16 @@ PanelWindow {
                 panel.batchMessage = "Wallpaper theme generation failed: " + (batchErrorOutput.text.trim() || "Could not read the result.")
             }
             Qt.callLater(function() {
-                panel.reloadPreviews()
                 if (panel.batchPending) panel.generateMissing()
             })
         }
     }
-    Process {
-        id: generateProcess
-        stdout: StdioCollector { id: generateOutput; waitForEnd: true }
-        stderr: StdioCollector { id: generateError; waitForEnd: true }
-        onExited: function(code) {
-            if (code !== 0) {
-                panel.previewError = true
-                panel.previewMessage = generateError.text.trim() || "Theme generation failed."
-                return
-            }
-            try {
-                panel.selectedPreview = JSON.parse(generateOutput.text)
-                panel.previewError = false
-                panel.previewMessage = "Preview saved. Apply when ready."
-                panel.reloadPreviews()
-            } catch (error) {
-                panel.previewError = true
-                panel.previewMessage = "Could not read the generated preview."
-            }
-        }
-    }
-    Process {
-        id: currentWallpaperProcess
-        command: ["bash", "-c", "if [ -f \"$1\" ]; then readlink -f \"$1\"; elif command -v awww >/dev/null 2>&1; then awww query; fi", "wallpaper", panel.theme ? panel.theme.currentBackgroundPath : ""]
-        stdout: StdioCollector { id: currentWallpaperOutput; waitForEnd: true }
-        onExited: function(code) {
-            let value = currentWallpaperOutput.text.trim()
-            let marker = "currently displaying: image: "
-            if (value.indexOf(marker) >= 0) {
-                let rows = value.split("\n")
-                let screenName = panel.theme && panel.theme.activePopupScreen ? panel.theme.activePopupScreen.name : ""
-                let selected = ""
-                for (let index = 0; index < rows.length; index++) {
-                    let position = rows[index].indexOf(marker)
-                    if (position < 0) continue
-                    let path = rows[index].substring(position + marker.length).trim()
-                    if (!selected || (screenName && rows[index].indexOf(screenName + ":") >= 0)) selected = path
-                    if (screenName && rows[index].indexOf(screenName + ":") >= 0) break
-                }
-                value = selected
-            }
-            if (code === 0 && value.indexOf("/") === 0) {
-                panel.wallpaperPath = value
-                panel.previewMessage = ""
-            } else {
-                panel.previewError = true
-                panel.previewMessage = "Could not determine the current wallpaper."
-            }
-        }
-    }
-    Process {
-        id: listProcess
-        command: ["python3", panel.themeGenerator, "list", panel.generatedThemes]
-        stdout: StdioCollector { id: listOutput; waitForEnd: true }
-        stderr: StdioCollector { id: listError; waitForEnd: true }
-        onExited: function(code) {
-            if (code !== 0) {
-                panel.previewError = true
-                panel.previewMessage = listError.text.trim() || "Could not load saved previews."
-            } else {
-                try {
-                    let previous = panel.selectedPreview ? panel.selectedPreview.name : ""
-                    panel.previews = JSON.parse(listOutput.text)
-                    panel.selectPreview(previous)
-                } catch (error) {
-                    panel.previewError = true
-                    panel.previewMessage = "Could not read saved previews."
-                }
-            }
-            if (panel.listPending) {
-                panel.listPending = false
-                Qt.callLater(panel.reloadPreviews)
-            }
-        }
-    }
-    Process {
-        id: applyProcess
-        stdout: StdioCollector { id: applyOutput; waitForEnd: true }
-        stderr: StdioCollector { id: applyError; waitForEnd: true }
-        onExited: function(code) {
-            panel.previewError = code !== 0
-            panel.previewMessage = code === 0 ? "Theme applied." : "Application failed and may be partially applied. " + (applyError.text.trim() || "Check Omarchy's configuration.")
-            if (code === 0 && panel.theme) panel.theme.ipcApplyTheme(applyOutput.text)
-        }
-    }
-
     Connections {
         target: panel.variantHost
         function onPhaseChanged() { if (!panel.variantHost.ready) panel.close() }
     }
     Connections {
         target: panel.theme
-        function onOmarchyCurrentRootResolvedChanged() {
-            if (panel.batchPending && panel.theme.omarchyCurrentRootResolved) panel.generateMissing()
-        }
         function onWallpaperSourcePathsChanged() {
             if (panel.visible && panel.awaitingWallpaperSources && panel.theme.currentThemeName) {
                 panel.awaitingWallpaperSources = false
@@ -587,94 +439,6 @@ PanelWindow {
                                     Layout.fillWidth: true; spacing: 6
                                     ActionButton { text: "Choose theme"; onClicked: panel.openPicker("theme") }
                                     ActionButton { text: "Choose wallpaper"; onClicked: panel.openPicker("wallpaper") }
-                                }
-                                SectionLabel { text: "Generate wallpaper theme" }
-                                Flow {
-                                    Layout.fillWidth: true; spacing: 6
-                                    ActionButton {
-                                        text: "Browse image"
-                                        enabled: !panel.themeBusy
-                                        onClicked: wallpaperDialog.open()
-                                    }
-                                    ActionButton {
-                                        text: "Current wallpaper"
-                                        enabled: !panel.themeBusy && !currentWallpaperProcess.running
-                                        onClicked: currentWallpaperProcess.running = true
-                                    }
-                                    ActionButton {
-                                        text: "Dark"; selected: panel.generationMode === "dark"
-                                        enabled: !panel.themeBusy
-                                        onClicked: panel.generationMode = "dark"
-                                    }
-                                    ActionButton {
-                                        text: "Light"; selected: panel.generationMode === "light"
-                                        enabled: !panel.themeBusy
-                                        onClicked: panel.generationMode = "light"
-                                    }
-                                    ActionButton {
-                                        text: "Generate preview"
-                                        enabled: !panel.themeBusy && panel.wallpaperPath !== ""
-                                        onClicked: panel.generatePreview()
-                                    }
-                                }
-                                TextField {
-                                    Layout.fillWidth: true
-                                    enabled: !panel.themeBusy
-                                    text: panel.wallpaperPath
-                                    placeholderText: "Wallpaper path"
-                                    Accessible.name: "Wallpaper path"
-                                    font.family: panel.theme.mono; font.pixelSize: 11
-                                    onTextEdited: { panel.wallpaperPath = text; panel.previewMessage = "" }
-                                }
-                                ComboBox {
-                                    visible: panel.previews.length > 0
-                                    enabled: !panel.themeBusy
-                                    Layout.fillWidth: true
-                                    model: panel.previews
-                                    textRole: "name"
-                                    currentIndex: {
-                                        for (let index = 0; index < panel.previews.length; index++)
-                                            if (panel.selectedPreview && panel.previews[index].name === panel.selectedPreview.name) return index
-                                        return -1
-                                    }
-                                    onActivated: function(index) { panel.selectedPreview = panel.previews[index] }
-                                    Accessible.name: "Saved generated themes"
-                                }
-                                Image {
-                                    visible: panel.selectedPreview !== null
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: visible ? 150 : 0
-                                    source: panel.selectedPreview ? "file://" + panel.selectedPreview.wallpaper.split("/").map(encodeURIComponent).join("/") : ""
-                                    fillMode: Image.PreserveAspectFit
-                                    asynchronous: true
-                                    sourceSize.width: 600; sourceSize.height: 300
-                                }
-                                Flow {
-                                    visible: panel.selectedPreview !== null
-                                    Layout.fillWidth: true; spacing: 4
-                                    Repeater {
-                                        model: panel.selectedPreview ? panel.selectedPreview.colors : []
-                                        delegate: Rectangle {
-                                            required property string modelData
-                                            width: 25; height: 25; radius: 3
-                                            color: modelData
-                                            border.color: panel.theme.sep; border.width: 1
-                                            Accessible.name: modelData
-                                        }
-                                    }
-                                }
-                                ActionButton {
-                                    visible: panel.selectedPreview !== null
-                                    text: "Apply generated theme"
-                                    enabled: !panel.themeBusy
-                                    onClicked: panel.applyPreview()
-                                }
-                                Text {
-                                    visible: panel.previewMessage !== ""
-                                    text: panel.previewMessage
-                                    color: panel.previewError ? panel.theme.seal : panel.theme.sumiHi
-                                    font.family: panel.theme.mono; font.pixelSize: 11
-                                    Layout.fillWidth: true; wrapMode: Text.Wrap
                                 }
                                 Choice {
                                     label: "Picker style"; setting: "pickerStyle"

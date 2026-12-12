@@ -1,0 +1,93 @@
+# Main background, empty for terminal default, need to be empty if you want transparent background
+theme[main_bg]="#343432"
+
+# Main text color
+theme[main_fg]="#7d754c"
+
+# Title color for boxes
+theme[title]="#7d754c"
+
+# Highlight color for keyboard shortcuts
+theme[hi_fg]="#343434"
+
+# Background color of selected item in processes box. #514e3d maps to
+# the foreground role in aether (terminal selection wants inverted contrast),
+# which renders as plain white on dark themes - indistinguishable from the
+# main text. #434138 gives a subtle highlight that still reads on a
+# dark background and is invisible-but-harmless on light backgrounds.
+theme[selected_bg]="#434138"
+
+# Foreground color of selected item in processes box. Use #7d754c so
+# the row text stays readable on the lighter_bg highlight; the previous
+# #343434 produced low-contrast blue-on-white in dark themes.
+theme[selected_fg]="#7d754c"
+
+# Color of inactive/disabled text
+theme[inactive_fg]="#605b42"
+
+# Color of text appearing on top of graphs, i.e uptime and current network graph scaling.
+# #8c8351 caps at #ffffff when the foreground is already pure white, so we
+# just bind it to #7d754c directly.
+theme[graph_text]="#7d754c"
+
+# Background color of the percentage meters. Same fix as selected_bg - the
+# previous #514e3d collapsed to the main fg.
+theme[meter_bg]="#434138"
+
+# Misc colors for processes box including mini cpu graphs, details memory graph and details status text.
+# Use #343434 for a distinct accent instead of #8c8351 which capped to white.
+theme[proc_misc]="#343434"
+
+# CPU, Memory, Network, Proc box outline colors
+theme[cpu_box]="#343434"
+theme[mem_box]="#343434"
+theme[net_box]="#343434"
+theme[proc_box]="#343434"
+
+# Box divider line and small boxes line color
+theme[div_line]="#605b42"
+
+# Temperature graph color (Green -> Yellow -> Red)
+theme[temp_start]="#343434"
+theme[temp_mid]="#343434"
+theme[temp_end]="#343434"
+
+# CPU graph colors (Teal -> Blue -> Purple)
+theme[cpu_start]="#343434"
+theme[cpu_mid]="#343434"
+theme[cpu_end]="#343434"
+
+# Mem/Disk free meter
+theme[free_start]="#343434"
+theme[free_mid]="#343434"
+theme[free_end]="#343434"
+
+# Mem/Disk cached meter
+theme[cached_start]="#343434"
+theme[cached_mid]="#343434"
+theme[cached_end]="#343434"
+
+# Mem/Disk available meter
+theme[available_start]="#343434"
+theme[available_mid]="#343434"
+theme[available_end]="#343434"
+
+# Mem/Disk used meter (Green -> Teal -> Blue)
+theme[used_start]="#343434"
+theme[used_mid]="#343434"
+theme[used_end]="#343434"
+
+# Download graph colors
+theme[download_start]="#343434"
+theme[download_mid]="#343434"
+theme[download_end]="#343434"
+
+# Upload graph colors (Green -> Teal -> Blue)
+theme[upload_start]="#343434"
+theme[upload_mid]="#343434"
+theme[upload_end]="#343434"
+
+# Process box color gradient for threads, mem and cpu usage
+theme[process_start]="#343434"
+theme[process_mid]="#343434"
+theme[process_end]="#343434"
