@@ -19,10 +19,10 @@ for pair in 'MyWorks/bash:MyWorks/bash' 'tools/python:MyWorks/python' 'MyWorks/p
     fi
 done
 file_sources=("$repo/tools/ohmyposh/oh-my-posh" "$repo/tools/ohmyposh/themes/htmldigger.json"
-    "$repo/.bashrc" "$repo/.bashrc.local" "$repo/.bash_profile" "$repo/.bash_logout"
+    "$repo/.bashrc" "$repo/.bashrc.local" "$repo/.bash_profile"
     "$repo/.gtkrc-2.0" "$repo/.gitconfig")
 file_destinations=("$home/tools/bin/oh-my-posh" "$home/tools/ohmyposh/themes/htmldigger.json"
-    "$home/.bashrc" "$home/.bashrc.local" "$home/.bash_profile" "$home/.bash_logout"
+    "$home/.bashrc" "$home/.bashrc.local" "$home/.bash_profile"
     "$home/.gtkrc-2.0" "$home/.gitconfig")
 
 for source_dir in "${tree_sources[@]}"; do
@@ -67,18 +67,72 @@ for index in "${!tree_sources[@]}"; do
         exit 1
     fi
 done
+
+input_paths=()
+remember_input() {
+    local path=$1 parent resolved
+    parent=${path%/*}
+    [[ $parent != "$path" ]] || parent=.
+    [[ -n $parent ]] || parent=/
+    IFS= read -r -d '' resolved < <(realpath -z -e -- "$parent") || return 1
+    input_paths+=("${resolved%/}/${path##*/}")
+    IFS= read -r -d '' resolved < <(realpath -z -e -- "$path") || return 1
+    input_paths+=("$resolved")
+}
+for index in "${!tree_sources[@]}"; do
+    remember_input "${tree_sources[index]}"
+    while IFS= read -r -d '' source; do remember_input "$source"; done <"$work_dir/tree.$index"
+done
+for source in "${file_sources[@]}"; do remember_input "$source"; done
+
+same_install_file() {
+    local source=$1 destination=$2 source_parent destination_parent
+    source_parent=${source%/*}
+    destination_parent=${destination%/*}
+    [[ $source_parent != "$source" ]] || source_parent=.
+    [[ $destination_parent != "$destination" ]] || destination_parent=.
+    [[ -n $source_parent ]] || source_parent=/
+    [[ -n $destination_parent ]] || destination_parent=/
+    [[ ${source##*/} == "${destination##*/}" && $source_parent -ef $destination_parent ]] ||
+        [[ ! -L $source && ! -L $destination && $source -ef $destination ]]
+}
+check_destination() {
+    local source=$1 destination=$2 parent resolved input
+    [[ -e $destination || -L $destination ]] || return 0
+    same_install_file "$source" "$destination" && return 0
+    parent=${destination%/*}
+    [[ $parent != "$destination" ]] || parent=.
+    [[ -n $parent ]] || parent=/
+    IFS= read -r -d '' resolved < <(realpath -z -e -- "$parent") || return 1
+    resolved="${resolved%/}/${destination##*/}"
+    for input in "${input_paths[@]}"; do
+        if [[ $input == "$resolved" ]] ||
+            [[ -d $destination && ! -L $destination && $input == "$resolved/"* ]]; then
+            printf 'Refusing to back up destination containing repository input: %q (input: %q)\n' "$destination" "$input" >&2
+            return 1
+        fi
+    done
+}
+for index in "${!tree_sources[@]}"; do
+    source_dir=${tree_sources[index]}
+    destination_dir=${tree_destinations[index]}
+    while IFS= read -r -d '' source; do
+        check_destination "$source" "$destination_dir/${source#"$source_dir"/}"
+    done <"$work_dir/tree.$index"
+done
+for index in "${!file_sources[@]}"; do
+    check_destination "${file_sources[index]}" "${file_destinations[index]}"
+done
 umask "$original_umask"
 
 if [[ $dry_run == 0 ]]; then
-    if [[ -z ${BACKUP_DIR:-} ]]; then
-        printf 'BACKUP_DIR must name a prepared Btrfs backup subvolume.\n' >&2
-        exit 1
-    fi
     if [[ ! -t 0 ]]; then
         printf 'A terminal is required for the privileged pre-install backup.\n' >&2
         exit 1
     fi
-    sudo -- /bin/bash "$repo/tools/system-backup.sh" "$BACKUP_DIR" "$home"
+    backup_dir=${BACKUP_DIR:-/var/lib/after-install-backups}
+    printf 'Preparing a local backup at %s: this modifies the system and may prompt for your sudo password. Snapshots are not an independent backup.\n' "$backup_dir" >&2
+    sudo -- /bin/bash "$repo/tools/system-backup.sh" "$backup_dir" "$home"
 fi
 
 record() {
@@ -104,7 +158,16 @@ install_file() {
     parent=${destination%/*}
     [[ $parent != "$destination" ]] || parent=.
     [[ -n $parent ]] || parent=/
+    if same_install_file "$source" "$destination"; then
+        if [[ $dry_run == 1 ]]; then
+            printf 'Already in place: %q -> %q\n' "$source" "$destination"
+        else
+            record 'Already in place' 'File' "$source" "$destination" ''
+        fi
+        return
+    fi
     ensure_directory "$parent"
+    check_destination "$source" "$destination"
     if [[ -e $destination || -L $destination ]]; then
         backup="${destination}.backup.$(date +%Y%m%d-%H%M%S)"
         while [[ -e $backup || -L $backup ]]; do backup="${backup}.1"; done

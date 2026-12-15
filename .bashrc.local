@@ -1,3 +1,5 @@
+#! /usr/bin/env bash
+
 case ${_bashrc_local_phase:-all} in
 early|all)
     # locale

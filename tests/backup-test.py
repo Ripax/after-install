@@ -30,20 +30,21 @@ class BackupTest(unittest.TestCase):
         self.script.write_text(script)
         self.env = os.environ.copy()
         self.env.update(TEST_HOME_ROOT=str(self.home_root), TEST_BASE=str(self.base),
-                        MOCK_LOG=str(self.root / "commands"))
+                        TEST_PARENT=str(self.root), MOCK_LOG=str(self.root / "commands"))
         self.mock("stat", '''
 case "$2" in
-    %u) printf '0\\n' ;;
-    %a) if [[ $4 == "$TEST_BASE" ]]; then printf '%s\\n' "${TEST_BASE_MODE:-700}"; else printf '755\\n'; fi ;;
+    %u) if [[ $4 == "$TEST_PARENT" && ${MOCK_FAIL:-} == parent_owner ]]; then printf '1000\\n'; else printf '0\\n'; fi ;;
+    %a) if [[ $4 == "$TEST_BASE" ]]; then printf '%s\\n' "${TEST_BASE_MODE:-700}"; elif [[ $4 == "$TEST_PARENT" && ${MOCK_FAIL:-} == parent_mode ]]; then printf '777\\n'; else printf '755\\n'; fi ;;
     %i) printf '256\\n' ;;
+    %d:%i) if [[ ${MOCK_FAIL:-} == parent_changed && -e $TEST_BASE ]]; then printf '1:3\\n'; else printf '1:2\\n'; fi ;;
 esac
 ''')
         self.mock("findmnt", '''
 printf 'findmnt %s\\n' "$*" >>"$MOCK_LOG"
 if [[ $1 == -R ]]; then printf 'fixture mounts\\n'; exit 0; fi
 case " $* " in
-    *' -o FSTYPE '*) if [[ $* == *'/boot'* ]]; then if [[ ${MOCK_FAIL:-} == boot_mount ]]; then printf 'ext4\\n'; else printf 'vfat\\n'; fi; else printf 'btrfs\\n'; fi ;;
-    *' -o UUID '*) if [[ $* == *'/boot'* ]]; then printf 'BOOT\\n'; elif [[ $* == *'/home'* && ${MOCK_FAIL:-} == filesystem ]]; then printf 'OTHER\\n'; else printf 'BTRFS\\n'; fi ;;
+    *' -o FSTYPE '*) if [[ $* == *'/boot'* ]]; then if [[ ${MOCK_FAIL:-} == boot_mount ]]; then printf 'ext4\\n'; else printf 'vfat\\n'; fi; elif [[ $* == *"$TEST_PARENT"* && ${MOCK_FAIL:-} == parent_fstype ]]; then printf 'ext4\\n'; else printf 'btrfs\\n'; fi ;;
+    *' -o UUID '*) if [[ $* == *'/boot'* ]]; then printf 'BOOT\\n'; elif [[ $* == *'/home'* && ${MOCK_FAIL:-} == filesystem ]] || [[ $* == *"$TEST_PARENT"* && ${MOCK_FAIL:-} == parent_filesystem ]]; then printf 'OTHER\\n'; else printf 'BTRFS\\n'; fi ;;
     *' -o TARGET '*) printf '/home\\n' ;;
 esac
 ''')
@@ -51,6 +52,9 @@ esac
 printf 'btrfs %s\\n' "$*" >>"$MOCK_LOG"
 case "$1 $2" in
     'subvolume show') printf 'fixture subvolume\\n' ;;
+    'subvolume create')
+        [[ ${MOCK_FAIL:-} != create ]] || exit 1
+        if [[ ${MOCK_FAIL:-} == create_symlink ]]; then ln -s -- "$TEST_HOME_ROOT" "$3"; else mkdir -- "$3"; fi ;;
     'subvolume snapshot')
         [[ ${MOCK_FAIL:-} != snapshot ]] || exit 1
         mkdir -- "$5" ;;
@@ -62,11 +66,17 @@ case "$1 $2" in
             /home) printf '6\\n' ;;
             "$TEST_HOME_ROOT"/*) if [[ ${MOCK_FAIL:-} == nested_home ]]; then printf '8\\n'; else printf '6\\n'; fi ;;
             "$TEST_BASE") if [[ ${MOCK_FAIL:-} == same_subvolume ]]; then printf '5\\n'; else printf '7\\n'; fi ;;
+            /proc/self/fd/*) if [[ ${MOCK_FAIL:-} == fd_changed ]]; then printf '9\\n'; else printf '7\\n'; fi ;;
             *) exit 2 ;;
         esac ;;
     'subvolume list') [[ ${MOCK_FAIL:-} != list ]] || exit 1; printf 'fixture children\\n' ;;
     *) exit 2 ;;
 esac
+''')
+        self.mock("chmod", '''
+printf 'chmod %s\\n' "$*" >>"$MOCK_LOG"
+[[ ${MOCK_FAIL:-} != chmod ]] || exit 1
+/usr/bin/chmod "$@"
 ''')
         self.mock("rsync", '''
 printf 'rsync %s\\n' "$*" >>"$MOCK_LOG"
@@ -106,6 +116,59 @@ fi
         for text in (backup.name, "Created UTC:", "BTRFS", "BOOT", "child subvolumes"):
             self.assertIn(text, manifest)
         self.assertIn("Backup complete:", result.stdout)
+        commands = (self.root / "commands").read_text()
+        self.assertNotIn("subvolume create", commands)
+        self.assertNotIn("chmod ", commands)
+
+    def test_missing_base_is_created_and_secured(self):
+        self.base.rmdir()
+        result = self.run_backup()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.base.stat().st_mode & 0o777, 0o700)
+        commands = (self.root / "commands").read_text()
+        self.assertIn(f"btrfs subvolume create {self.base}", commands)
+        self.assertIn("chmod 700 -- /proc/self/fd/", commands)
+        self.assertEqual(len(list(self.base.glob("install-*/COMPLETE"))), 1)
+
+    def test_creation_rejects_unsafe_layouts_and_races(self):
+        self.base.rmdir()
+        for failure in ("parent_owner", "parent_mode", "parent_fstype", "parent_filesystem",
+                        "filesystem", "nested_home", "create", "create_symlink", "fd_changed", "parent_changed"):
+            with self.subTest(failure=failure):
+                result = self.run_backup(failure)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                commands = (self.root / "commands").read_text() if (self.root / "commands").exists() else ""
+                self.assertNotIn("chmod ", commands)
+                self.assertNotIn("subvolume snapshot", commands)
+                if self.base.is_symlink():
+                    self.base.unlink()
+                elif self.base.exists():
+                    self.base.rmdir()
+                if (self.root / "commands").exists():
+                    (self.root / "commands").unlink()
+
+    def test_missing_or_symlinked_parent_and_existing_symlink_are_rejected(self):
+        for base in (self.root / "missing" / "backup", self.root / "linked" / "backup", self.root / "alias"):
+            with self.subTest(base=base):
+                if base.parent.name == "linked":
+                    base.parent.symlink_to(self.root, target_is_directory=True)
+                if base.name == "alias":
+                    base.symlink_to(self.base, target_is_directory=True)
+                result = subprocess.run(["/bin/bash", str(self.script), str(base), str(self.home)],
+                                        env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, timeout=20)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                commands = (self.root / "commands").read_text() if (self.root / "commands").exists() else ""
+                self.assertNotIn("subvolume create", commands)
+                self.assertNotIn("chmod ", commands)
+
+    def test_permission_failure_stops_before_snapshots(self):
+        self.base.rmdir()
+        result = self.run_backup("chmod")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("cannot secure created backup subvolume", result.stdout)
+        self.assertTrue(self.base.is_dir())
+        self.assertNotIn("subvolume snapshot", (self.root / "commands").read_text())
 
     @unittest.skipUnless(shutil.which("rsync"), "rsync unavailable")
     def test_real_rsync_copies_and_verifies_temporary_boot_files(self):

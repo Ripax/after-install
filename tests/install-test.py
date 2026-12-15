@@ -49,7 +49,7 @@ class InstallTest(unittest.TestCase):
         return path
 
     def complete_fixture(self):
-        self.write(".bash_logout", "logout")
+        self.write(".bashrc.local", "source .bashrc.local")
 
     def run_make(self, *args, env=None):
         master, slave = pty.openpty()
@@ -65,23 +65,26 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(list(self.temp.iterdir()), [])
 
     def test_missing_source_preflight(self):
+        (self.repo / ".bashrc.local").unlink()
         for args in (("install",), ("DRY_RUN=1", "install")):
             result = self.run_make(*args)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Missing source file:", result.stdout)
-            self.assertIn(".bash_logout", result.stdout)
+            self.assertIn(".bashrc.local", result.stdout)
             self.assertEqual(list(self.home.iterdir()), [])
             self.assertFalse((self.root / "sudo.log").exists())
         self.assert_clean_temp()
 
-    def test_backup_required_before_destination_changes(self):
+    def test_unset_backup_directory_uses_default(self):
         self.complete_fixture()
         environment = self.env.copy()
         environment.pop("BACKUP_DIR", None)
         result = self.run_make("install", env=environment)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("BACKUP_DIR must name", result.stdout)
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.root / "sudo.log").read_text().splitlines(),
+                         [f"-- /bin/bash {self.repo}/tools/system-backup.sh /var/lib/after-install-backups {self.home}"])
+        self.assertIn("modifies the system", result.stdout)
+        self.assertIn("not an independent backup", result.stdout)
         self.assert_clean_temp()
 
     def test_copies_collisions_and_reports_without_contents(self):
@@ -101,6 +104,8 @@ class InstallTest(unittest.TestCase):
         existing.write_text("original data")
         result = self.run_make("install")
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.root / "sudo.log").read_text().splitlines(),
+                 [f"-- /bin/bash {self.repo}/tools/system-backup.sh {self.root}/backup {self.home}"])
         self.assertEqual(existing.read_text(), "second version")
         self.assertEqual((self.home / ".config/ends-in-newline\n/nested").read_text(), "nested data")
         self.assertEqual(directory_collision.read_text(), "replacement")
@@ -117,6 +122,112 @@ class InstallTest(unittest.TestCase):
         self.assertLess(result.stdout.index("Backed up [Backup]"), result.stdout.index("Copied [Script]"))
         self.assert_clean_temp()
 
+    def test_linked_directory_source_is_already_in_place(self):
+        source = self.write(".config/hypr/lock/hyprlock.conf", "user config")
+        (self.home / ".config").mkdir()
+        (self.home / ".config/hypr").symlink_to(self.repo / ".config/hypr", target_is_directory=True)
+        for args in (("DRY_RUN=1", "install"), ("install",)):
+            result = self.run_make(*args)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Already in place", result.stdout)
+            self.assertEqual(source.read_text(), "user config")
+            self.assertEqual(list(source.parent.glob("hyprlock.conf.backup.*")), [])
+        self.assert_clean_temp()
+
+    def test_direct_same_root_and_hard_link_are_already_in_place(self):
+        source = self.write(".config/app.conf", "config")
+        result = self.run_make("HOME_DIR=" + str(self.repo), "install")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Already in place", result.stdout)
+        self.assertEqual(source.read_text(), "config")
+        self.assertEqual(list(source.parent.glob("app.conf.backup.*")), [])
+        hardlink = self.home / ".config/app.conf"
+        hardlink.parent.mkdir()
+        os.link(source, hardlink)
+        result = self.run_make("install")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(os.path.samefile(source, hardlink))
+        self.assertEqual(list(hardlink.parent.glob("app.conf.backup.*")), [])
+
+    def test_separate_destination_symlinks_are_backed_up(self):
+        source = self.write(".config/app.conf", "config")
+        destination = self.home / ".config/app.conf"
+        destination.parent.mkdir()
+        destination.symlink_to(source)
+        result = self.run_make("install")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(destination.is_symlink())
+        self.assertEqual(destination.read_text(), "config")
+        backup = next(destination.parent.glob("app.conf.backup.*"))
+        self.assertTrue(backup.is_symlink())
+        self.assertEqual(os.readlink(backup), str(source))
+        destination.unlink()
+        destination.symlink_to(self.root / "missing")
+        result = self.run_make("install")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(destination.is_symlink())
+        self.assertEqual(destination.read_text(), "config")
+        backups = list(destination.parent.glob("app.conf.backup.*"))
+        self.assertEqual(len(backups), 2)
+        self.assertEqual({os.readlink(path) for path in backups}, {str(source), str(self.root / "missing")})
+
+    def test_directory_collision_containing_repo_fails_before_backup(self):
+        self.write(".config/replace-directory", "repository input")
+        destination = self.home / ".config/replace-directory"
+        destination.mkdir(parents=True)
+        relocated_repo = destination / "repo"
+        shutil.move(self.repo, relocated_repo)
+        self.repo = relocated_repo
+        for args in (("DRY_RUN=1", "install"), ("install",)):
+            result = self.run_make(*args)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Refusing to back up destination containing repository input", result.stdout)
+            self.assertEqual((self.repo / ".config/replace-directory").read_text(), "repository input")
+            self.assertEqual(list(destination.parent.glob("replace-directory.backup.*")), [])
+            self.assertFalse((self.root / "sudo.log").exists())
+        self.assert_clean_temp()
+
+    def test_source_symlink_target_is_not_moved(self):
+        destination = self.home / ".bashrc"
+        destination.write_text("user data")
+        source = self.repo / ".bashrc"
+        source.unlink()
+        source.symlink_to(destination)
+        result = self.run_make("install")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Refusing to back up destination containing repository input", result.stdout)
+        self.assertEqual(destination.read_text(), "user data")
+        self.assertTrue(source.is_symlink())
+        self.assertFalse((self.root / "sudo.log").exists())
+
+    def test_source_symlink_is_copied_as_symlink(self):
+        target = self.repo / "bashrc-target"
+        target.write_text("linked configuration")
+        source = self.repo / ".bashrc"
+        source.unlink()
+        source.symlink_to(target)
+        destination = self.home / ".bashrc"
+        destination.symlink_to(target)
+        result = self.run_make("install")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(destination.is_symlink())
+        self.assertEqual(os.readlink(destination), str(target))
+        backup = next(self.home.glob(".bashrc.backup.*"))
+        self.assertTrue(backup.is_symlink())
+        self.assertEqual(os.readlink(backup), str(target))
+
+    def test_existing_backup_name_is_not_clobbered(self):
+        destination = self.home / ".bashrc"
+        destination.write_text("original user config")
+        backup = self.home / ".bashrc.backup.20261212-215409"
+        backup.write_text("older backup")
+        environment = self.mock_command("date", "printf '20261212-215409\\n'")
+        result = self.run_make("install", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(destination.read_text(), "source .bashrc")
+        self.assertEqual(backup.read_text(), "older backup")
+        self.assertEqual((self.home / ".bashrc.backup.20261212-215409.1").read_text(), "original user config")
+
     def test_default_and_dry_runs(self):
         self.complete_fixture()
         for args in (("DRY_RUN=1", "install"), ("dry-run",), ("-n", "install"), ("-n", "dry-run")):
@@ -129,7 +240,7 @@ class InstallTest(unittest.TestCase):
         result = self.run_make()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Completed actions", result.stdout)
-        self.assertEqual((self.home / ".bash_logout").read_text(), "logout")
+        self.assertEqual((self.home / ".bashrc.local").read_text(), "source .bashrc.local")
         self.assertEqual(len((self.root / "sudo.log").read_text().splitlines()), 1)
 
     def test_backup_failure_stops_install(self):
@@ -175,6 +286,15 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((self.root / "query.log").exists())
         self.assertFalse((self.root / "sudo.log").exists())
 
+    def test_dependency_backup_uses_default_when_unset(self):
+        environment = self.mock_command("dpkg-query", "exit 1")
+        environment.pop("BACKUP_DIR", None)
+        result = self.run_make("DEPENDENCIES=missing", "install_dependencies", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.root / "sudo.log").read_text().splitlines(),
+                         [f"-- /bin/bash {self.repo}/tools/system-backup.sh /var/lib/after-install-backups {self.home}",
+                          "apt install -y missing"])
+
     def test_file_and_dependency_targets_take_independent_backups(self):
         self.complete_fixture()
         environment = self.mock_command("dpkg-query", "exit 1")
@@ -188,12 +308,6 @@ class InstallTest(unittest.TestCase):
 
     def test_dependency_backup_failures_block_apt(self):
         environment = self.mock_command("dpkg-query", "exit 1")
-        no_backup = environment.copy()
-        no_backup.pop("BACKUP_DIR", None)
-        result = self.run_make("DEPENDENCIES=missing", "install_dependencies", env=no_backup)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("BACKUP_DIR must name", result.stdout)
-        self.assertFalse((self.root / "sudo.log").exists())
         result = subprocess.run([shutil.which("make"), "-s", "-C", str(self.repo),
                                  "HOME_DIR=" + str(self.home), "DEPENDENCIES=missing", "install_dependencies"],
                                 env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -252,7 +366,7 @@ class InstallTest(unittest.TestCase):
         self.complete_fixture()
         bindir = self.root / "no-python"
         bindir.mkdir()
-        for command in ("bash", "find", "mktemp", "mkdir", "cp", "mv", "date", "rm", "sudo"):
+        for command in ("bash", "find", "mktemp", "mkdir", "cp", "mv", "date", "rm", "sudo", "realpath"):
             (bindir / command).symlink_to(shutil.which(command, path=self.env["PATH"]))
         environment = self.env.copy()
         environment["PATH"] = str(bindir)
