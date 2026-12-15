@@ -51,6 +51,27 @@ class InstallTest(unittest.TestCase):
     def complete_fixture(self):
         self.write(".bashrc.local", "source .bashrc.local")
 
+    def test_shell_startup_uses_tools(self):
+        tools_bin = self.home / "tools/bash/bin"
+        tools_bin.mkdir(parents=True)
+        (tools_bin / "color.sh").write_text("COLOR_LOADED=1\n")
+        (tools_bin / "alias").write_text("alias work='tools-work'\n")
+        environment = self.env.copy()
+        environment.update(HOME=str(self.home), PATH="/usr/bin:/bin", TERM="xterm")
+        environment.pop("MYWORK", None)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-c",
+             'clear() { :; }; _bashrc_local_phase=late; source "$1"; '
+             'printf "color=%s\\npath=%s\\nmywork=%s\\n" "$COLOR_LOADED" "$PATH" "${MYWORK-unset}"; alias work',
+             "bash", str(ROOT / ".bashrc.local")],
+            env=environment, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("color=1\n", result.stdout)
+        self.assertIn(f"{self.home}/tools/bash/bin", result.stdout)
+        self.assertIn("mywork=unset\n", result.stdout)
+        self.assertIn("alias work='tools-work'", result.stdout)
+        self.assertNotIn(f"{self.home}/MyWorks", result.stdout)
+
     def run_make(self, *args, env=None):
         master, slave = pty.openpty()
         try:
@@ -91,7 +112,8 @@ class InstallTest(unittest.TestCase):
         self.complete_fixture()
         self.write(".config/apps/editor.desktop", "secret desktop contents")
         self.write("tools/bash/bin/task.sh", "first version")
-        self.write("MyWorks/bash/bin/task.sh", "second version")
+        self.write("tools/python/bin/task.py", "second version")
+        self.write("MyWorks/bash/bin/legacy.sh", "legacy version")
         self.write("tools/bash/bin/executable", "binary").chmod(0o755)
         self.write(".config/name\x1bfile", "hidden data")
         self.write(".config/ends-in-newline\n/nested", "nested data")
@@ -99,20 +121,26 @@ class InstallTest(unittest.TestCase):
         directory_collision = self.home / ".config/replace-directory"
         directory_collision.mkdir(parents=True)
         (directory_collision / "original").write_text("original directory data")
-        existing = self.home / "MyWorks/bash/bin/task.sh"
-        existing.parent.mkdir(parents=True)
-        existing.write_text("original data")
+        existing = self.home / "tools/bash/bin/task.sh"
+        existing_python = self.home / "tools/python/bin/task.py"
+        for destination in (existing, existing_python):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text("original data")
         result = self.run_make("install")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((self.root / "sudo.log").read_text().splitlines(),
                  [f"-- /bin/bash {self.repo}/tools/system-backup.sh {self.root}/backup {self.home}"])
-        self.assertEqual(existing.read_text(), "second version")
+        self.assertEqual(existing.read_text(), "first version")
+        self.assertEqual(existing_python.read_text(), "second version")
+        self.assertFalse((self.home / "MyWorks").exists())
         self.assertEqual((self.home / ".config/ends-in-newline\n/nested").read_text(), "nested data")
         self.assertEqual(directory_collision.read_text(), "replacement")
         directory_backups = list(directory_collision.parent.glob("replace-directory.backup.*"))
         self.assertEqual((directory_backups[0] / "original").read_text(), "original directory data")
         backups = list(existing.parent.glob("task.sh.backup.*"))
-        self.assertEqual(sorted(path.read_text() for path in backups), ["first version", "original data"])
+        python_backups = list(existing_python.parent.glob("task.py.backup.*"))
+        self.assertEqual([path.read_text() for path in backups], ["original data"])
+        self.assertEqual([path.read_text() for path in python_backups], ["original data"])
         for text in ("[Script]", "[Executable]", "[Desktop entry]", "[Backup]",
                      "Created directory", "Source:", "Destination:", "Backup:", "not executed",
                      "install_dependencies", "\\x1bfile"):

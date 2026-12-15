@@ -95,6 +95,30 @@ Item {
     }
 
     IpcHandler {
+        target: "controlpanel"
+        function toggle(): void { router.invoke("toggleControlPanel") }
+    }
+
+    IpcHandler {
+        target: "systemMonitor-widget"
+        function toggle(): void { router.invoke("toggleSystemMonitor") }
+    }
+
+    IpcHandler {
+        target: "clock-widget"
+        function toggle(): void { router.invoke("toggleClockWidget") }
+    }
+
+    IpcHandler {
+        target: "powermenu"
+        function toggle(): void { router.invoke("togglePowerMenu") }
+        function close(): void { router.invoke("closePowerMenu") }
+        function isOpen(): bool {
+            return router.canDispatch() && router.variantHost.activeItem.powerMenuIsOpen()
+        }
+    }
+
+    IpcHandler {
         target: "settings"
         function open(): void { router.variantHost.openSettings() }
         function close(): void {

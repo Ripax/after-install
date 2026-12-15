@@ -10,14 +10,11 @@ if [[ $dry_run != 0 && $dry_run != 1 ]]; then
 fi
 
 tree_sources=("$repo/.config" "$repo/tools/bash")
-tree_destinations=("$home/.config" "$home/MyWorks/bash")
-for pair in 'MyWorks/bash:MyWorks/bash' 'tools/python:MyWorks/python' 'MyWorks/python:MyWorks/python'; do
-    source_dir="$repo/${pair%%:*}"
-    if [[ -d $source_dir ]]; then
-        tree_sources+=("$source_dir")
-        tree_destinations+=("$home/${pair#*:}")
-    fi
-done
+tree_destinations=("$home/.config" "$home/tools/bash")
+if [[ -d $repo/tools/python ]]; then
+    tree_sources+=("$repo/tools/python")
+    tree_destinations+=("$home/tools/python")
+fi
 file_sources=("$repo/tools/ohmyposh/oh-my-posh" "$repo/tools/ohmyposh/themes/htmldigger.json"
     "$repo/.bashrc" "$repo/.bashrc.local" "$repo/.bash_profile"
     "$repo/.gtkrc-2.0" "$repo/.gitconfig")
@@ -194,8 +191,8 @@ install_file() {
 if [[ $dry_run == 1 ]]; then
     printf 'Preview only; later collisions may differ because no files are changed.\n'
 fi
-for directory in "$home/MyWorks/bash" "$home/tools/bin" "$home/tools/ohmyposh/themes" \
-    "$home/software" "$home/.config" "$home/MyWorks/python"; do
+for directory in "$home/tools/bash" "$home/tools/bin" "$home/tools/ohmyposh/themes" \
+    "$home/software" "$home/.config" "$home/tools/python"; do
     ensure_directory "$directory"
 done
 for index in "${!tree_sources[@]}"; do

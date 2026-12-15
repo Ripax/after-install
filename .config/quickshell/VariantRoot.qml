@@ -9,6 +9,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import "panels"
+import "app_launcher"
 
 Item {
     id: root
@@ -34,6 +35,32 @@ Item {
     function deactivationReady() { return !theme.anyPopupVisible }
     function layoutLock() { theme.barUnlocked = false }
     function layoutUnlock() { theme.barUnlocked = true }
+    function toggleControlPanel() { theme.controlVisible = !theme.controlVisible }
+    function toggleSystemMonitor() {
+        if (theme.cpuVisible) theme.cpuVisible = false
+        else if (theme.activateFocusedPopupScreen()) theme.cpuVisible = true
+    }
+    function toggleClockWidget() {
+        if (theme.calendarVisible) theme.calendarVisible = false
+        else if (theme.activateFocusedPopupScreen()) theme.openCalendar()
+    }
+    function togglePowerMenu() {
+        if (theme.powerMenuVisible) theme.powerMenuVisible = false
+        else if (theme.activateFocusedPopupScreen()) {
+            if (variantHost.settingsWindow) variantHost.settingsWindow.close()
+            AppLauncherState.hide()
+            theme.powerMenuVisible = true
+        }
+    }
+    function powerMenuIsOpen() { return theme.powerMenuVisible }
+    function closePowerMenu() { theme.powerMenuVisible = false }
+    Connections {
+        target: AppLauncherState
+        function onLauncherVisibleChanged() {
+            if (AppLauncherState.launcherVisible && theme.powerMenuVisible)
+                theme.powerMenuVisible = false
+        }
+    }
     function systemUpdateRefresh() { theme.archRefreshTick++ }
     function runReactor(kind, arg) { theme.reactorTest(kind, arg) }
     function applyTheme(payload) { theme.ipcApplyTheme(payload) }
@@ -262,6 +289,7 @@ Item {
     WeatherPanel { root: theme }
     WorkspacePanel { root: theme }
     ControlPanel { root: theme }
+    PowerMenu { root: theme }
     TrayMenu { root: theme }
 
     // Picker variants: only the selected pickerStyle is instantiated.

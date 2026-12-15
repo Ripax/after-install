@@ -24,7 +24,6 @@ esac
 case ${_bashrc_local_phase:-all} in
 late|all)
     ############################## banner ######################################
-    [ -r "$HOME/MyWorks/bash/baner.sh" ] && source "$HOME/MyWorks/bash/baner.sh"
     clear
 
     NOWDATE=$(date +"%m-%d-%Y")
@@ -45,16 +44,14 @@ late|all)
     # HTbaner | lolcat
 
     PATH=$PATH:'/software/tools/bin'
-    [ -r "$HOME/MyWorks/bash/bin/color.sh" ] && source "$HOME/MyWorks/bash/bin/color.sh"
-    [ -r "$HOME/MyWorks/bash/bin/alias" ] && source "$HOME/MyWorks/bash/bin/alias"
+    [ -r "$HOME/tools/bash/bin/color.sh" ] && source "$HOME/tools/bash/bin/color.sh"
+    [ -r "$HOME/tools/bash/bin/alias" ] && source "$HOME/tools/bash/bin/alias"
 
     ####################### LOCAL Software folder ################################
-    export MYWORK="${HOME}/MyWorks/"
     export THEMES="/software/tools/themes"
     export SOFTWARE="/software"
 
     ####################### LOCAL env added BY HTMLDigger ########################
-    export PATH=$PATH:"$HOME/MyWorks/bash/bin"
     export PATH=$PATH:"$HOME/tools/bash"
     export PATH=$PATH:"$HOME/tools/bash/bin"
 

@@ -10,8 +10,9 @@ or regular-file hard links, are reported and left untouched. A separate
 destination symlink is backed up and replaced; source symlinks are copied as
 symlinks. Deployment refuses a backup move that would relocate a repository
 input. This preflight requires GNU `realpath`. Required sources, including `.bashrc.local`, must exist
-before deployment starts; `.bash_logout` is not deployed. Optional `MyWorks`
-and Python trees are used only when present. Source preflight checks required
+before deployment starts; `.bash_logout` is not deployed. The `.config` and
+`tools/bash` trees are deployed to `HOME_DIR/.config` and `HOME_DIR/tools/bash`;
+`tools/python` is deployed to `HOME_DIR/tools/python` when present. Source preflight checks required
 paths and directory traversal, but does not check that every file is readable
 or that all later copies will succeed. `make dry-run` or
 `make DRY_RUN=1 install` previews changes; overlapping source trees may cause
