@@ -5,6 +5,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Effects
+import "../services" as SharedServices
+import "ScreenSelection.js" as ScreenSelection
 
 // Root is a Scope (instead of WlSessionLock) because WlSessionLock only accepts
 // a single child (its surface), and we need a Timer + Connections next to it.
@@ -12,8 +14,21 @@ Scope {
     id: root
     property color foregroundColor: "#c5c9c5"
     property color errorColor: "#c4746e"
+    property string preferredAuthenticationOutput: "DP-3"
+    property int secondaryMode: 0
+    readonly property var authenticationScreen: ScreenSelection.authenticationScreen(Quickshell.screens, preferredAuthenticationOutput)
     property var wallpapers: ({})
-    readonly property string fallbackWallpaper: Quickshell.env("HOME") + "/Pictures/wallpapers/wallhaven-gjxzk7.jpg"
+    property string fallbackWallpaper: Quickshell.env("HOME") + "/Pictures/wallpapers/DSC_7296.jpg"
+
+    SharedServices.LockDashboardData {
+        id: dashboardData
+        active: lock.locked && !root.closing && root.secondaryMode === 1 && Quickshell.screens.length > 1
+    }
+
+    SharedServices.LockPhotos {
+        id: lockPhotos
+        active: lock.locked && !root.closing && root.secondaryMode === 0 && Quickshell.screens.length > 1
+    }
 
     function fileUrl(path) {
         return "file://" + path.split("/").map(encodeURIComponent).join("/")
@@ -111,6 +126,18 @@ Scope {
 
         WlSessionLockSurface {
             id: surface
+            color: "#000000"
+            readonly property bool isAuthenticationScreen: screen && screen === root.authenticationScreen
+
+            onIsAuthenticationScreenChanged: {
+                if (isAuthenticationScreen) {
+                    pwField.forceActiveFocus()
+                    card.playIntro()
+                } else {
+                    pwField.text = ""
+                    pwField.focus = false
+                }
+            }
 
             Rectangle {
                 id: mainContainer
@@ -149,7 +176,7 @@ Scope {
                     blur: 0.8
                     blurMax: 32
 
-                    visible: wallpaper.status === Image.Ready
+                    visible: surface.isAuthenticationScreen && wallpaper.status === Image.Ready
                 }
 
                 // Dark overlay for contrast
@@ -157,12 +184,31 @@ Scope {
                     anchors.fill: parent
                     color: "#000000"
                     opacity: 0.45
+                    visible: surface.isAuthenticationScreen
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: surface.isAuthenticationScreen
+                    onClicked: pwField.forceActiveFocus()
+                }
+
+                SecondaryScreen {
+                    anchors.fill: parent
+                    visible: !surface.isAuthenticationScreen
+                    mode: root.secondaryMode
+                    photoUrl: lockPhotos.currentPhoto
+                    wallpaperUrl: root.fileUrl(wallpaper.imagePath)
+                    fallbackUrl: root.fileUrl(root.fallbackWallpaper)
+                    dataService: dashboardData
+                    onModeRequested: function(mode) { root.secondaryMode = mode }
                 }
 
                 // Lock Card UI
                 Item {
                     id: card
-                    width: 320
+                    visible: surface.isAuthenticationScreen
+                    width: Math.min(320, Math.max(0, parent.width - 32))
                     height: contentColumn.height
                     anchors.centerIn: parent
 
@@ -447,7 +493,7 @@ Scope {
                                     id: pwField
                                     Layout.fillWidth: true
                                     echoMode: TextInput.Password
-                                    enabled: !LockScreenState.authenticating && !root.closing
+                                    enabled: surface.isAuthenticationScreen && !LockScreenState.authenticating && !root.closing
                                     placeholderText: LockScreenState.authenticating ? "Verifying..." : "Enter Password"
                                     placeholderTextColor: Qt.rgba(1, 1, 1, 0.4)
                                     color: "#FFFFFF"
@@ -473,7 +519,7 @@ Scope {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: "Incorrect password"
-                            color: Colors.colRed
+                            color: root.errorColor
                             font.pixelSize: 13
                             font.weight: Font.Medium
                             opacity: LockScreenState.authFailed ? 1 : 0
@@ -488,7 +534,7 @@ Scope {
                 Connections {
                     target: LockScreenState
                     function onAuthFailedChanged() {
-                        if (LockScreenState.authFailed) {
+                        if (LockScreenState.authFailed && surface.isAuthenticationScreen) {
                             shakeAnim.start()
                             pwField.text = ""
                             pwField.forceActiveFocus()
@@ -497,7 +543,7 @@ Scope {
                     function onLockedChanged() {
                         // Only the "locked again" direction matters here; the
                         // unlock direction is handled by root.closing below.
-                        if (LockScreenState.locked) {
+                        if (LockScreenState.locked && surface.isAuthenticationScreen) {
                             pwField.forceActiveFocus()
                             card.playIntro()
                         }
@@ -516,8 +562,10 @@ Scope {
                 }
 
                 Component.onCompleted: {
-                    pwField.forceActiveFocus()
-                    card.playIntro()
+                    if (surface.isAuthenticationScreen) {
+                        pwField.forceActiveFocus()
+                        card.playIntro()
+                    }
                 }
             }
         }
