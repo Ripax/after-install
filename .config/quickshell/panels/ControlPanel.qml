@@ -24,7 +24,6 @@ PanelWindow {
     property bool powerOpen: false
     property bool wsOpen: false   // Workspaces collapsible inside the WW fly-out
     property bool compactOpen: false
-
     property real reveal: root.controlVisible ? 1 : 0
     Behavior on reveal {
         NumberAnimation {
@@ -33,7 +32,7 @@ PanelWindow {
         }
     }
     visible: reveal > 0.001
-    onRevealChanged: if (reveal < 0.01) { powerOpen = false; wsOpen = false; compactOpen = false; root.splitsSubVisible = false; root.wwSubVisible = false }  // reset when closed
+    onRevealChanged: if (!root.controlVisible && reveal < 0.01) { powerOpen = false; wsOpen = false; compactOpen = false; root.splitsSubVisible = false; root.wwSubVisible = false }  // reset when closed
     WlrLayershell.keyboardFocus: root.controlVisible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     // ── reusable tile: neutral by default, highlights only on hover ──

@@ -84,6 +84,12 @@ hl.window_rule({
 })
 
 hl.window_rule({
+    name = "float-webapp-installer",
+    match = { class = "^webapp-installer$" },
+    float = true,
+})
+
+hl.window_rule({
     name = "float-comfyui-manager",
     match = { class = "^comfyui-manager$" },
     float = true,

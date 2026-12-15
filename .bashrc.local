@@ -1,7 +1,13 @@
+#! /usr/bin/env bash
+
 case ${_bashrc_local_phase:-all} in
 early|all)
     # locale
     export LANG=en_IN.UTF-8
+    export DEFAULT_DISCIPLINE="${DEFAULT_DISCIPLINE-PIPELINE}"
+    export SITE="${SITE-HABRA}"
+    # Set the installed Nuke version here or provide it in the environment.
+    export NUKE_VERSION="${NUKE_VERSION-}"
 
     # Increase CMake jobs
     export QMLLS_CMAKE_JOBS=4
@@ -18,7 +24,6 @@ esac
 case ${_bashrc_local_phase:-all} in
 late|all)
     ############################## banner ######################################
-    [ -r "$HOME/MyWorks/bash/baner.sh" ] && source "$HOME/MyWorks/bash/baner.sh"
     clear
 
     NOWDATE=$(date +"%m-%d-%Y")
@@ -39,21 +44,16 @@ late|all)
     # HTbaner | lolcat
 
     PATH=$PATH:'/software/tools/bin'
-    [ -r "$HOME/MyWorks/bash/bin/color.sh" ] && source "$HOME/MyWorks/bash/bin/color.sh"
-    [ -r "$HOME/MyWorks/bash/bin/alias" ] && source "$HOME/MyWorks/bash/bin/alias"
+    [ -r "$HOME/tools/bash/bin/color.sh" ] && source "$HOME/tools/bash/bin/color.sh"
+    [ -r "$HOME/tools/bash/bin/alias" ] && source "$HOME/tools/bash/bin/alias"
 
     ####################### LOCAL Software folder ################################
-    export MYWORK="${HOME}/MyWorks/"
     export THEMES="/software/tools/themes"
     export SOFTWARE="/software"
 
     ####################### LOCAL env added BY HTMLDigger ########################
-    export PATH=$PATH:"$HOME/MyWorks/bash/bin"
     export PATH=$PATH:"$HOME/tools/bash"
     export PATH=$PATH:"$HOME/tools/bash/bin"
-
-    DEFAULT_DISCIPLINE="PIPELINE"
-    SITE="HABRA"
 
     ####################### Oh-my-posh custom themes ########################
     if command -v oh-my-posh >/dev/null 2>&1 && [ -r "$THEMES/material.omp.json" ]; then

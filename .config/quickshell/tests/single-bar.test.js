@@ -8,6 +8,7 @@ const root = path.join(__dirname, "..")
 const read = file => fs.readFileSync(path.join(root, file), "utf8")
 const shell = read("shell.qml")
 const router = read("core/IpcRouter.qml")
+const variant = read("VariantRoot.qml")
 const settings = read("panels/SettingsPanel.qml")
 const control = read("panels/ControlPanel.qml")
 const updater = read("bin/qs-shell-apply-update.sh")
@@ -17,8 +18,54 @@ assert.doesNotMatch(shell, /StateService|VariantHost|variants\//)
 assert.equal(fs.existsSync(path.join(root, "variants")), false)
 assert.doesNotMatch(control, /label: "(?:Reload|V\d+)"|Quickshell\.reload|requestSwitch/)
 assert.doesNotMatch(router, /function activate\(/)
-for (const target of ["lifecycle", "layout", "settings", "system-update", "reactor", "theme", "picker"])
+for (const target of ["lifecycle", "layout", "controlpanel", "settings", "system-update", "reactor", "theme", "picker"])
     assert.ok(router.includes(`target: "${target}"`), `${target} IPC remains available`)
+assert.match(router, /target: "controlpanel"\s+function toggle\(\): void \{ router\.invoke\("toggleControlPanel"\) \}/)
+const toggleControlPanel = variant.match(/function toggleControlPanel\(\) \{[^}]*\}/)
+assert.ok(toggleControlPanel)
+const controlContext = vm.createContext({ theme: { controlVisible: false } })
+vm.runInContext(toggleControlPanel[0], controlContext)
+controlContext.toggleControlPanel()
+assert.equal(controlContext.theme.controlVisible, true)
+controlContext.toggleControlPanel()
+assert.equal(controlContext.theme.controlVisible, false)
+for (const [target, method] of [["systemMonitor-widget", "toggleSystemMonitor"], ["clock-widget", "toggleClockWidget"], ["powermenu", "togglePowerMenu"]])
+    assert.ok(router.includes(`target: "${target}"\n        function toggle(): void { router.invoke("${method}") }`))
+const popupContext = vm.createContext({
+    theme: {
+        cpuVisible: false, calendarVisible: false, controlVisible: false, powerMenuVisible: false,
+        screenAvailable: false,
+        activateFocusedPopupScreen() { return this.screenAvailable },
+        openCalendar() { this.calendarVisible = true; this.calendarOpened = true }
+    },
+    variantHost: { settingsWindow: { close() { popupContext.settingsClosed = true } } },
+    AppLauncherState: { hide() { popupContext.launcherHidden = true } }
+})
+vm.runInContext(variant.slice(variant.indexOf("    function toggleSystemMonitor()"), variant.indexOf("    Connections {")), popupContext)
+for (const [method, property] of [["toggleSystemMonitor", "cpuVisible"], ["toggleClockWidget", "calendarVisible"], ["togglePowerMenu", "powerMenuVisible"]]) {
+    popupContext[method]()
+    assert.equal(popupContext.theme[property], false)
+    popupContext.theme.screenAvailable = true
+    popupContext[method]()
+    assert.equal(popupContext.theme[property], true)
+    if (method === "toggleClockWidget") assert.equal(popupContext.theme.calendarOpened, true)
+    if (method === "togglePowerMenu") {
+        assert.equal(popupContext.settingsClosed, true)
+        assert.equal(popupContext.launcherHidden, true)
+    }
+    popupContext[method]()
+    assert.equal(popupContext.theme[property], false)
+    popupContext.theme.screenAvailable = false
+}
+popupContext.theme.screenAvailable = true
+popupContext.theme.controlVisible = true
+popupContext.togglePowerMenu()
+assert.equal(popupContext.theme.controlVisible, true)
+assert.equal(popupContext.theme.powerMenuVisible, true)
+assert.match(variant, /PowerMenu \{ root: theme \}/)
+assert.match(variant, /AppLauncherState\.launcherVisible && theme\.powerMenuVisible/)
+assert.match(control, /visible: reveal > 0\.001/)
+assert.match(control, /onRevealChanged: if \(!root\.controlVisible && reveal < 0\.01\)/)
 assert.match(settings, /variantHost\.activeItem\.settingsTheme/)
 assert.match(settings, /panel\.openPicker\("theme"\)/)
 assert.match(settings, /panel\.openPicker\("wallpaper"\)/)

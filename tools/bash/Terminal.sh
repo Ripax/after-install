@@ -1,42 +1,37 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Author - Anupam Biswas
 
-resize -s 25 95
-printf '\e]11;#2E3436\a'
+if [[ -t 1 && ${TERM:-} != dumb ]]; then
+	if command -v resize >/dev/null 2>&1; then
+		resize -s 25 95 >/dev/null 2>&1 || :
+	fi
+	printf '\e]11;#2E3436\a'
+	if command -v clear >/dev/null 2>&1; then
+		clear || :
+	fi
+fi
 
-cp /home/rion/HTMLDiggerPictures/.icon.png $HOME/Pictures/.icon.png
-clear
+printf '\e[1;31m your working server name is\e[0m :\e[5m %s.%s.%s \e[25m\n' "${UNAME:-}" "${DIST:-}" "${SARCH:-}"
+printf '\e[2m info \e[0m:\n\n'
+printf '        name         %s\n' "${USER:-}"
+printf '        host         %s\n' "${HOSTNAME:-}"
+printf '        discipline   %s\n' "${DEFAULT_DISCIPLINE:-}"
+printf '        site         %s\n' "${SITE:-}"
+printf '        Nuke Version %s\n\n\n\n' "${NUKE_VERSION:-}"
+printf 'nuke idle checker run in \e[1m %s \e[0m by \e[1m %s \e[0m beta Version\n\n\n' "${HOSTNAME:-}" "${USER:-}"
+printf 'Normal \e[1mBold \e[22mNormal\n'
 
-/bin/Cat <<'HTMLDigger'
-*****************************************
-*    ╦ ╦╔╦╗╔╦╗╦  ╔╦╗┬┌─┐┌─┐┌─┐┬─┐       *
-*    ╠═╣ ║ ║║║║   ║║││ ┬│ ┬├┤ ├┬┘       *
-*    ╩ ╩ ╩ ╩ ╩╩═╝═╩╝┴└─┘└─┘└─┘┴└─.in    *
-*****************************************
-HTMLDigger
-
-echo -e "*******************************"
-echo -e "Your date & time is "
-date
-echo -e "********************************"
-
-echo -e "\033[1;31m your working server name is\033[Om :\e[5m ${UNAME}.${DIST}.${SARCH} \e[25m"
-
-echo -e "\e[2m info \e[Om:"
-echo ""
-echo "        name         $USER"
-echo "        host         $HOSTNAME"
-echo "        discipline   $DEFAULT_DISCIPLINE"
-echo "        site         ${MPC_SITE}"
-echo "        Nuke Version ${NUKE_VERSION}"
-echo ""
-echo ""
-
-echo ""
-echo -e "nuke idle checker run in \e[lm ${HOSTNAME} \e[21;0m by \e[lm ${USER} \e[Om beta Version"
-echo ""
-echo ""
-ifecno -e "Normal \e[1mBold \e[21mNormal"
-
-notify-send "Congratulations $USER" "You are now HTMLDigger team member." -u normal -i "$HOME/Pictures/.icon.png"
-kdialog --title "Congratulations $USER" --passivepopup "$USER you hav been added to our Group in space " 5 &
+icon=/home/rion/HTMLDigger/icons/.icon.png
+if [[ ! -f $icon ]]; then
+	icon=${HOME:-}/Pictures/.icon.png
+fi
+if command -v notify-send >/dev/null 2>&1; then
+	if [[ -f $icon ]]; then
+		notify-send "Congratulations ${USER:-}" "You are now HTMLDigger team member." -u normal -i "$icon" || :
+	else
+		notify-send "Congratulations ${USER:-}" "You are now HTMLDigger team member." -u normal || :
+	fi
+fi
+if command -v kdialog >/dev/null 2>&1; then
+	kdialog --title "Congratulations ${USER:-}" --passivepopup "${USER:-} you hav been added to our Group in space " 5 &
+fi

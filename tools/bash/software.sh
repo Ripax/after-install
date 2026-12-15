@@ -58,6 +58,4 @@ CYAN="$( echo -e "\e[36m" )"
 
 echo "I am feeling ${BOLD}really ${CYAN}blue!"
 
-
-
 echo -e "$txtylw HTMLDigger"
