@@ -165,7 +165,7 @@ Item {
     property bool _barLayoutSyncing: false
 
     readonly property bool anyPopupVisible: calendarVisible || cpuVisible || aiUsageVisible
-        || memVisible || volVisible || controlVisible || networkVisible || bluetoothVisible
+        || memVisible || volVisible || controlVisible || powerMenuVisible || networkVisible || bluetoothVisible
         || batteryVisible || brightnessVisible || mprisVisible || weatherVisible
         || workspaceVisible || imagePickerVisible || mediaBrowserVisible || notifVisible
         || powerProfileVisible || archVisible || trayVisible || trayMenuVisible
@@ -422,6 +422,7 @@ Item {
         if (except !== "memVisible") memVisible = false
         if (except !== "volVisible") volVisible = false
         if (except !== "controlVisible") controlVisible = false
+        if (except !== "powerMenuVisible") powerMenuVisible = false
         if (except !== "networkVisible") networkVisible = false
         if (except !== "bluetoothVisible") bluetoothVisible = false
         if (except !== "batteryVisible") batteryVisible = false
@@ -1063,6 +1064,9 @@ Item {
         popupOpened("controlVisible")
         if (!controlVisible) { splitsSubVisible = false; wwSubVisible = false }
     }
+
+    property bool powerMenuVisible: false
+    onPowerMenuVisibleChanged: popupOpened("powerMenuVisible")
 
     // ── Split state (controlled by Bar + ControlPanel) ──
     property bool splitLeft:   false

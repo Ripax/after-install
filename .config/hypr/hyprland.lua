@@ -8,6 +8,7 @@ local modules = {
 	"modules.appearance",
 	"modules.input",
 	"modules.keybindings",
+	"modules.custom-keybindings",
 	"modules.rules",
 	"modules.zoomrules",
 }
