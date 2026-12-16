@@ -4,10 +4,9 @@
 # Release Tagging Script
 #
 # Usage:
-#   ./release-tag.sh <repository_url>
-#   ./release-tag.sh <repository_url> <tag_version>
-#   ./release-tag.sh --dry-run <repository_url>
-#   ./release-tag.sh --dry-run <repository_url> <tag_version>
+#   tag [--dry-run] [repository_url] [tag_version]
+#
+# When repository_url is omitted, use the current repository's origin.
 #
 # Branch priority:
 #   1. main
@@ -86,7 +85,7 @@ dry_log() {
 usage() {
     echo >&2
     echo -e "${BLUE}Usage:${NC}" >&2
-    echo -e "  $0 [--dry-run] <repository_url> [tag_version]" >&2
+    echo -e "  $0 [--dry-run] [repository_url] [tag_version]" >&2
     echo >&2
 
 
@@ -97,6 +96,11 @@ usage() {
 
 
     echo -e "${BLUE}Examples:${NC}" >&2
+    echo >&2
+
+    echo -e "  ${CYAN}Use the current repository's origin:${NC}" >&2
+    echo -e "    $0 --dry-run" >&2
+    echo -e "    $0 v1.1.1" >&2
     echo >&2
 
 
@@ -120,7 +124,7 @@ usage() {
     echo >&2
 
 
-    exit 1
+    exit "${1:-1}"
 }
 
 
@@ -273,16 +277,19 @@ tag_exists() {
 # ============================================================
 # Main
 # ============================================================
+temp_dir=""
+
 main() {
 
 
     local dry_run=0
     local repo_url=""
     local custom_tag=""
-    local temp_dir=""
     local base_branch=""
     local final_tag=""
     local extracted_tag=""
+    local repo_root=""
+    local project_name=""
 
 
     # ========================================================
@@ -301,7 +308,7 @@ main() {
 
 
             --help|-h)
-                usage
+                usage 0
                 ;;
 
 
@@ -312,17 +319,17 @@ main() {
 
 
             *)
-                if [[ -z "$repo_url" ]]; then
-                    repo_url="$1"
-
-
-                elif [[ -z "$custom_tag" ]]; then
-                    custom_tag="$1"
-
-
-                else
+                if [[ -n "$custom_tag" ]]; then
                     error "Too many arguments provided."
                     usage
+                elif [[ -z "$repo_url" ]]; then
+                    if [[ "$1" =~ ^[vV]?[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+                        custom_tag="$1"
+                    else
+                        repo_url="$1"
+                    fi
+                else
+                    custom_tag="$1"
                 fi
 
 
@@ -338,7 +345,18 @@ main() {
     # Validate Repository URL
     # ========================================================
     if [[ -z "$repo_url" ]]; then
-        usage
+        if ! repo_root=$(git rev-parse --show-toplevel 2>/dev/null); then
+            error "Not inside a Git repository; provide a repository URL."
+            exit 1
+        fi
+        if ! repo_url=$(git -C "$repo_root" remote get-url origin 2>/dev/null) || [[ -z "$repo_url" ]]; then
+            error "No origin remote found; provide a repository URL."
+            exit 1
+        fi
+        project_name=$(basename "$repo_root")
+        info "Detected project: ${project_name}"
+        info "Using origin: ${repo_url}"
+        cd "$repo_root"
     fi
 
 
