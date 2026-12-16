@@ -1,0 +1,862 @@
+#!/usr/bin/env bash
+
+
+# ============================================================
+# Release Tagging Script
+#
+# Usage:
+#   ./release-tag.sh <repository_url>
+#   ./release-tag.sh <repository_url> <tag_version>
+#   ./release-tag.sh --dry-run <repository_url>
+#   ./release-tag.sh --dry-run <repository_url> <tag_version>
+#
+# Branch priority:
+#   1. main
+#   2. master
+#
+# Version source:
+#   RELEASE_NOTE.rst
+#   RELEASE_NOTES.rst
+#
+# Example release note:
+#
+#   DRAGON-dragonator
+#   =================
+#
+#   v1.2.0
+#   -------
+#
+# ============================================================
+
+
+# ============================================================
+# Strict Error Handling
+# ============================================================
+set -euo pipefail
+
+
+# ============================================================
+# Terminal Colors
+# ============================================================
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
+BLUE='\033[0;34m'
+PURPLE='\033[0;35m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+
+# ============================================================
+# Logging Functions
+#
+# All logs go to stderr so command substitutions such as:
+#
+#   tag=$(extract_version)
+#
+# receive only the actual value.
+# ============================================================
+info() {
+    echo -e "${CYAN}[INFO]${NC} $1" >&2
+}
+
+
+success() {
+    echo -e "${GREEN}[SUCCESS]${NC} $1" >&2
+}
+
+
+warning() {
+    echo -e "${YELLOW}[WARNING]${NC} $1" >&2
+}
+
+
+error() {
+    echo -e "${RED}[ERROR]${NC} $1" >&2
+}
+
+
+dry_log() {
+    echo -e "${PURPLE}[DRY-RUN]${NC} $1" >&2
+}
+
+
+# ============================================================
+# Usage
+# ============================================================
+usage() {
+    echo >&2
+    echo -e "${BLUE}Usage:${NC}" >&2
+    echo -e "  $0 [--dry-run] <repository_url> [tag_version]" >&2
+    echo >&2
+
+
+    echo -e "${BLUE}Options:${NC}" >&2
+    echo -e "  --dry-run    Do everything except create and push the tag" >&2
+    echo -e "  --help       Show this help message" >&2
+    echo >&2
+
+
+    echo -e "${BLUE}Examples:${NC}" >&2
+    echo >&2
+
+
+    echo -e "  ${CYAN}Auto-detect version:${NC}" >&2
+    echo -e "    $0 ssh://git@stash/pipetd/dragon-dragonator.git" >&2
+    echo >&2
+
+
+    echo -e "  ${CYAN}Dry run:${NC}" >&2
+    echo -e "    $0 --dry-run ssh://git@stash/pipetd/dragon-dragonator.git" >&2
+    echo >&2
+
+
+    echo -e "  ${CYAN}Manual version:${NC}" >&2
+    echo -e "    $0 ssh://git@stash/pipetd/dragon-dragonator.git v1.2.0" >&2
+    echo >&2
+
+
+    echo -e "  ${CYAN}Dry run + manual version:${NC}" >&2
+    echo -e "    $0 --dry-run ssh://git@stash/pipetd/dragon-dragonator.git v1.2.0" >&2
+    echo >&2
+
+
+    exit 1
+}
+
+
+# ============================================================
+# Resolve Base Branch
+#
+# Priority:
+#   main
+#   master
+#
+# This function must be called AFTER cloning the repository.
+# ============================================================
+resolve_base_branch() {
+    if git ls-remote --exit-code --heads origin main >/dev/null 2>&1; then
+        echo "main"
+        return 0
+    fi
+
+
+    if git ls-remote --exit-code --heads origin master >/dev/null 2>&1; then
+        echo "master"
+        return 0
+    fi
+
+
+    return 1
+}
+
+
+# ============================================================
+# Extract Version
+#
+# Supports:
+#
+#   v1.2.0
+#   v 1.2.0
+#   V1.2.0
+#   V 1.2.0
+#   1.2.0
+#
+# The FIRST version-looking line is used.
+#
+# Example:
+#
+#   v1.2.0
+#   -------
+#
+# returns:
+#
+#   v1.2.0
+# ============================================================
+extract_version() {
+    local file_path=""
+
+
+    # --------------------------------------------------------
+    # Find release note file
+    # --------------------------------------------------------
+    if [[ -f "RELEASE_NOTE.rst" ]]; then
+        file_path="RELEASE_NOTE.rst"
+    elif [[ -f "RELEASE_NOTES.rst" ]]; then
+        file_path="RELEASE_NOTES.rst"
+    else
+        warning "Neither RELEASE_NOTE.rst nor RELEASE_NOTES.rst was found."
+        echo ""
+        return 0
+    fi
+
+
+    info "Reading version from ${file_path}..."
+
+
+    local extracted_version=""
+
+
+    # --------------------------------------------------------
+    # Find the first version-only line
+    # --------------------------------------------------------
+    extracted_version=$(
+        grep -m 1 -E \
+            '^[[:space:]]*[vV]?[[:space:]]*[0-9]+\.[0-9]+(\.[0-9]+)?[[:space:]]*$' \
+            "$file_path" |
+        sed -E 's/^[[:space:]]*[vV]?[[:space:]]*//' |
+        sed -E 's/[[:space:]]*$//' ||
+        true
+    )
+
+
+    # --------------------------------------------------------
+    # No version found
+    # --------------------------------------------------------
+    if [[ -z "$extracted_version" ]]; then
+        warning "No version number found in ${file_path}."
+        echo ""
+        return 0
+    fi
+
+
+    # --------------------------------------------------------
+    # Normalize:
+    #
+    #   1.2.0  -> v1.2.0
+    #   v1.2.0 -> v1.2.0
+    #   v 1.2.0 -> v1.2.0
+    # --------------------------------------------------------
+    extracted_version="v${extracted_version}"
+
+
+    info "Detected version: ${extracted_version}"
+
+
+    # IMPORTANT:
+    # Only the version goes to stdout.
+    echo "$extracted_version"
+}
+
+
+# ============================================================
+# Check Whether a Tag Exists
+# ============================================================
+tag_exists() {
+    local tag="$1"
+
+
+    # --------------------------------------------------------
+    # Check local tag
+    # --------------------------------------------------------
+    if git show-ref --tags --verify --quiet "refs/tags/${tag}"; then
+        return 0
+    fi
+
+
+    # --------------------------------------------------------
+    # Check remote tag
+    # --------------------------------------------------------
+    if git ls-remote \
+        --exit-code \
+        --tags \
+        origin \
+        "refs/tags/${tag}" \
+        >/dev/null 2>&1; then
+        return 0
+    fi
+
+
+    return 1
+}
+
+
+# ============================================================
+# Main
+# ============================================================
+main() {
+
+
+    local dry_run=0
+    local repo_url=""
+    local custom_tag=""
+    local temp_dir=""
+    local base_branch=""
+    local final_tag=""
+    local extracted_tag=""
+
+
+    # ========================================================
+    # Parse Arguments
+    # ========================================================
+    while [[ $# -gt 0 ]]; do
+
+
+        case "$1" in
+
+
+            --dry-run)
+                dry_run=1
+                shift
+                ;;
+
+
+            --help|-h)
+                usage
+                ;;
+
+
+            -*)
+                error "Unknown option: $1"
+                usage
+                ;;
+
+
+            *)
+                if [[ -z "$repo_url" ]]; then
+                    repo_url="$1"
+
+
+                elif [[ -z "$custom_tag" ]]; then
+                    custom_tag="$1"
+
+
+                else
+                    error "Too many arguments provided."
+                    usage
+                fi
+
+
+                shift
+                ;;
+        esac
+
+
+    done
+
+
+    # ========================================================
+    # Validate Repository URL
+    # ========================================================
+    if [[ -z "$repo_url" ]]; then
+        usage
+    fi
+
+
+    # ========================================================
+    # Dry Run
+    # ========================================================
+    if [[ $dry_run -eq 1 ]]; then
+        dry_log "Dry run enabled."
+        dry_log "No tag will be created or pushed."
+    fi
+
+
+    # ========================================================
+    # Create Temporary Directory
+    # ========================================================
+    temp_dir=$(mktemp -d)
+
+
+    info "Created temporary workspace:"
+    info "${temp_dir}"
+
+
+    # ========================================================
+    # Cleanup Function
+    # ========================================================
+    cleanup() {
+
+
+        if [[ -n "${temp_dir:-}" ]] &&
+           [[ -d "${temp_dir}" ]]; then
+
+
+            rm -rf "${temp_dir}"
+
+
+            info "Cleaned up temporary workspace."
+        fi
+    }
+
+
+    trap cleanup EXIT
+
+
+    # ========================================================
+    # Clone Repository
+    # ========================================================
+    info "Cloning repository:"
+    info "${repo_url}"
+
+
+    if ! git clone \
+        --quiet \
+        "${repo_url}" \
+        "${temp_dir}"; then
+
+
+        error "Failed to clone repository."
+        error "Please check the repository URL and SSH access."
+
+
+        exit 1
+    fi
+
+
+    success "Repository cloned successfully."
+
+
+    # ========================================================
+    # Enter Repository
+    # ========================================================
+    if ! cd "${temp_dir}"; then
+        error "Failed to enter repository directory."
+        exit 1
+    fi
+
+
+    # ========================================================
+    # Detect Base Branch
+    #
+    # main is preferred over master.
+    # ========================================================
+    info "Detecting base branch..."
+
+
+    if ! base_branch=$(resolve_base_branch); then
+
+
+        error "Neither 'main' nor 'master' exists on origin."
+
+
+        exit 1
+    fi
+
+
+    success "Detected base branch: ${base_branch}"
+
+
+    # ========================================================
+    # Checkout Base Branch
+    # ========================================================
+    info "Checking out '${base_branch}'..."
+
+
+    if ! git checkout \
+        "${base_branch}" \
+        --quiet; then
+
+
+        error "Failed to checkout '${base_branch}'."
+
+
+        exit 1
+    fi
+
+
+    success "Checked out '${base_branch}'."
+
+
+    # ========================================================
+    # Pull Latest Changes
+    # ========================================================
+    info "Updating '${base_branch}' from origin..."
+
+
+    if ! git pull \
+        --ff-only \
+        origin \
+        "${base_branch}" \
+        --quiet; then
+
+
+        error "Failed to update '${base_branch}'."
+        error "The branch may have diverged from origin."
+
+
+        exit 1
+    fi
+
+
+    success "'${base_branch}' is up to date."
+
+
+    # ========================================================
+    # Get Current Commit
+    # ========================================================
+    local current_commit
+
+
+    current_commit=$(git rev-parse HEAD)
+    local short_commit
+
+
+    short_commit=$(git rev-parse --short HEAD)
+
+
+    info "Current commit: ${short_commit}"
+
+
+    # ========================================================
+    # Extract Version
+    # ========================================================
+    extracted_tag=$(extract_version)
+
+
+    # ========================================================
+    # Resolve Final Tag
+    # ========================================================
+
+
+    if [[ -n "$custom_tag" ]]; then
+
+
+        # ----------------------------------------------------
+        # Manual tag supplied
+        # ----------------------------------------------------
+        info "Manual tag supplied: ${custom_tag}"
+
+
+        if [[ -z "$extracted_tag" ]]; then
+
+
+            warning \
+                "Could not determine a version from the release notes."
+
+
+            final_tag="$custom_tag"
+
+
+            info \
+                "Using manually supplied tag: ${final_tag}"
+
+
+        elif [[ "$custom_tag" != "$extracted_tag" ]]; then
+
+
+            # ------------------------------------------------
+            # Version mismatch
+            # ------------------------------------------------
+            warning "Version mismatch detected."
+
+
+            echo >&2
+            echo -e \
+                "  Provided tag : ${YELLOW}${custom_tag}${NC}" \
+                >&2
+
+
+            echo -e \
+                "  Release note : ${CYAN}${extracted_tag}${NC}" \
+                >&2
+
+
+            echo >&2
+
+
+            while true; do
+
+
+                read -r -p \
+                    "Which tag would you like to use? [p]rovided / [r]elease-note / [a]bort: " \
+                    choice < /dev/tty
+
+
+                case "$choice" in
+
+
+                    [pP]*)
+
+
+                        final_tag="$custom_tag"
+
+
+                        info \
+                            "Using provided tag: ${final_tag}"
+
+
+                        break
+                        ;;
+
+
+                    [rR]*)
+
+
+                        final_tag="$extracted_tag"
+
+
+                        info \
+                            "Using release-note tag: ${final_tag}"
+
+
+                        break
+                        ;;
+
+
+                    [aA]*)
+
+
+                        error "Operation aborted by user."
+
+
+                        exit 1
+                        ;;
+
+
+                    *)
+
+
+                        warning \
+                            "Invalid input. Please answer p, r, or a."
+
+
+                        ;;
+                esac
+
+
+            done
+
+
+        else
+
+
+            # ------------------------------------------------
+            # Manual and release note match
+            # ------------------------------------------------
+            final_tag="$custom_tag"
+
+
+            success \
+                "Provided tag matches release notes: ${final_tag}"
+        fi
+
+
+    else
+
+
+        # ----------------------------------------------------
+        # No manual tag
+        # ----------------------------------------------------
+        if [[ -z "$extracted_tag" ]]; then
+
+
+            error \
+                "No manual tag provided and failed to parse a version from the release notes."
+
+
+            exit 1
+        fi
+
+
+        final_tag="$extracted_tag"
+
+
+        success \
+            "Using version from release notes: ${final_tag}"
+    fi
+
+
+    # ========================================================
+    # Normalize Tag
+    # ========================================================
+
+
+    # Remove accidental whitespace
+    final_tag="${final_tag//[[:space:]]/}"
+
+
+    # Add v if missing
+    if [[ ! "$final_tag" =~ ^[vV] ]]; then
+        final_tag="v${final_tag}"
+    fi
+
+
+    # Normalize V -> v
+    if [[ "$final_tag" =~ ^V ]]; then
+        final_tag="v${final_tag:1}"
+    fi
+
+
+    info "Final tag: ${final_tag}"
+
+
+    # ========================================================
+    # Validate Version Format
+    # ========================================================
+    if [[ ! "$final_tag" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+
+
+        warning \
+            "Tag '${final_tag}' does not match the expected format."
+
+
+        warning \
+            "Expected format: v1.2.0"
+    fi
+
+
+    # ========================================================
+    # Check Existing Tag
+    # ========================================================
+    info "Checking whether tag '${final_tag}' already exists..."
+
+
+    if tag_exists "${final_tag}"; then
+
+
+        error \
+            "Tag '${final_tag}' already exists locally or on origin."
+
+
+        exit 1
+    fi
+
+
+    success \
+        "Tag '${final_tag}' is available."
+    
+    # ========================================================
+    # Release Information
+    # ========================================================
+    echo >&2
+    echo -e "${BLUE}============================================${NC}" >&2
+    echo -e "${BLUE}           RELEASE TAG INFORMATION          ${NC}" >&2
+    echo -e "${BLUE}============================================${NC}" >&2
+
+
+    echo -e \
+        "  Repository : ${repo_url}" \
+        >&2
+
+
+    echo -e \
+        "  Branch     : ${GREEN}${base_branch}${NC}" \
+        >&2
+
+
+    echo -e \
+        "  Tag        : ${GREEN}${final_tag}${NC}" \
+        >&2
+
+
+    echo -e \
+        "  Commit     : ${CYAN}${short_commit}${NC}" \
+        >&2
+
+
+    echo -e \
+        "  Full SHA   : ${current_commit}" \
+        >&2
+
+
+    echo -e "${BLUE}============================================${NC}" >&2
+    echo >&2
+
+
+    # ========================================================
+    # Create Annotated Tag
+    # ========================================================
+    if [[ $dry_run -eq 1 ]]; then
+
+
+        dry_log \
+            "Would execute:"
+        
+        dry_log \
+            "git tag -a \"${final_tag}\" -m \"Auto-tagged release ${final_tag}\""
+
+
+    else
+
+
+        info \
+            "Creating annotated tag '${final_tag}'..."
+
+
+        if ! git tag \
+            -a "${final_tag}" \
+            -m "Auto-tagged release ${final_tag}"; then
+
+
+            error \
+                "Failed to create tag '${final_tag}'."
+
+
+            exit 1
+        fi
+
+
+        success \
+            "Created tag '${final_tag}'."
+    fi
+
+
+    # ========================================================
+    # Push Tag
+    # ========================================================
+    if [[ $dry_run -eq 1 ]]; then
+
+
+        dry_log \
+            "Would execute: git push origin \"${final_tag}\""
+
+
+        success \
+            "Dry run completed successfully."
+
+
+    else
+
+
+        info \
+            "Pushing '${final_tag}' to origin..."
+
+
+        if ! git push \
+            origin \
+            "${final_tag}" \
+            --quiet; then
+
+
+            error \
+                "Failed to push tag '${final_tag}' to origin."
+
+
+            exit 1
+        fi
+
+
+        success \
+            "Successfully tagged and pushed '${final_tag}'."
+
+
+        echo >&2
+
+
+        echo -e \
+            "${GREEN}Release completed successfully!${NC}" \
+            >&2
+
+
+        echo -e \
+            "  Branch: ${base_branch}" \
+            >&2
+
+
+        echo -e \
+            "  Tag:    ${final_tag}" \
+            >&2
+
+
+        echo -e \
+            "  Commit: ${short_commit}" \
+            >&2
+    fi
+}
+
+
+# ============================================================
+# Execute
+# ============================================================
+main "$@"
