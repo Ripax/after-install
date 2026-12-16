@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FormPortal
+Exec="/home/rion/Downloads/formportal-0.80.0-linux-x86_64.AppImage" %u
+Terminal=false
+MimeType=x-scheme-handler/formai
+NoDisplay=true

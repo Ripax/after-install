@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Name=Youtube
+Comment=Youtube
+Exec=launch_webapp https://www.youtube.com/
+Terminal=false
+Type=Application
+Icon=/home/rion/.local/share/applications/icons/Youtube.png
+StartupNotify=true

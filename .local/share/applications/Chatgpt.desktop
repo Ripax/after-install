@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name=Chatgpt
+Comment=Chatgpt
+Exec="/home/rion/dev/after-install/tools/bash/bin/launch_webapp" "https://chatgpt.com/"
+Terminal=false
+Type=Application
+Icon=/home/rion/.local/share/applications/icons/Chatgpt.png
+StartupNotify=true
+X-WebApp-Studio=true

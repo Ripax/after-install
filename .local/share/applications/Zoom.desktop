@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name=Zoom
+Comment=Zoom
+Exec="/home/rion/dev/after-install/tools/bash/bin/launch_webapp" "https://app.zoom.us/wc/home"
+Terminal=false
+Type=Application
+Icon=/home/rion/.local/share/applications/icons/Zoom.png
+StartupNotify=true
+X-WebApp-Studio=true
