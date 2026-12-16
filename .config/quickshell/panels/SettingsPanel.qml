@@ -17,6 +17,8 @@ PanelWindow {
     property bool batchError: false
     property bool batchPending: false
     property bool awaitingWallpaperSources: false
+    property var windowSettingsSavingValue: null
+    readonly property string windowSettingsHelper: Quickshell.env("HOME") + "/.config/quickshell/services/window-settings.py"
 
     function generateMissing() {
         if (!theme) return
@@ -40,6 +42,10 @@ PanelWindow {
         theme.barUnlocked = false
         if (!theme.activateFocusedPopupScreen()) return
         visible = true
+        if (!windowSettingsController.loaded && !windowSettingsProcess.running) {
+            windowSettingsProcess.command = ["python3", windowSettingsHelper, "load"]
+            windowSettingsProcess.running = true
+        }
         awaitingWallpaperSources = !theme.currentThemeName
         generateMissing()
     }
@@ -48,6 +54,20 @@ PanelWindow {
     function openPicker(mode) {
         close()
         theme.ipcOpenPicker(mode)
+    }
+    function lockOutputOptions() {
+        var options = [{label: "Automatic", value: ""}]
+        var found = false
+        for (let index = 0; index < Quickshell.screens.length; index++) {
+            let output = Quickshell.screens[index]
+            if (!output.name || output.width <= 0 || output.height <= 0
+                    || !/^[A-Za-z0-9_.-]+$/.test(output.name)) continue
+            options.push({label: output.name, value: output.name})
+            if (output.name === theme.lockOutput) found = true
+        }
+        if (theme.lockOutput && !found)
+            options.push({label: theme.lockOutput + " (disconnected)", value: theme.lockOutput})
+        return options
     }
 
     screen: theme ? theme.activePopupScreen : null
@@ -59,6 +79,41 @@ PanelWindow {
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     visible: false
 
+    WindowSettingsController {
+        id: windowSettingsController
+        onSaveRequested: function(value) {
+            panel.windowSettingsSavingValue = value
+            windowSettingsProcess.command = ["python3", panel.windowSettingsHelper, "save", JSON.stringify(value)]
+            windowSettingsProcess.running = true
+        }
+    }
+    Process {
+        id: windowSettingsProcess
+        stdout: StdioCollector { id: windowSettingsOutput; waitForEnd: true }
+        stderr: StdioCollector { id: windowSettingsErrors; waitForEnd: true }
+        onExited: function(code, exitStatus) {
+            const saving = command[2] === "save"
+            const errorMessage = code !== 0 || exitStatus !== 0
+                ? (windowSettingsErrors.text.trim() || (saving ? "Could not save window settings." : "Could not load window settings."))
+                : ""
+            if (saving) {
+                const value = panel.windowSettingsSavingValue
+                Qt.callLater(function() { windowSettingsController.complete(value, errorMessage) })
+                return
+            }
+            if (errorMessage) {
+                windowSettingsController.failed = true
+                windowSettingsController.message = errorMessage
+                return
+            }
+            try {
+                windowSettingsController.initialize(JSON.parse(windowSettingsOutput.text))
+            } catch (error) {
+                windowSettingsController.failed = true
+                windowSettingsController.message = "Could not read window settings."
+            }
+        }
+    }
     Process {
         id: batchProcess
         stdout: StdioCollector { id: batchOutput; waitForEnd: true }
@@ -102,7 +157,7 @@ PanelWindow {
     Rectangle {
         anchors.fill: parent
         color: "#80000000"
-        MouseArea { anchors.fill: parent; onClicked: panel.close() }
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     }
 
     Loader {
@@ -118,14 +173,19 @@ PanelWindow {
 
         Rectangle {
             id: surface
+            objectName: "settingsSurface"
             color: Qt.rgba(panel.theme.paper.r, panel.theme.paper.g, panel.theme.paper.b, 0.98)
             border.color: panel.theme.pillBorder
             border.width: 1
             radius: 8
             clip: true
             focus: true
-            Keys.onEscapePressed: panel.close()
             Component.onCompleted: forceActiveFocus()
+
+            Shortcut {
+                sequence: "Escape"
+                onActivated: panel.close()
+            }
 
             component ActionButton: Button {
                 id: action
@@ -247,6 +307,7 @@ PanelWindow {
                 }
                 Slider {
                     id: opacitySlider
+                    objectName: "opacity-" + opacityControl.setting
                     Layout.fillWidth: true
                     from: opacityControl.minimum; to: 1; stepSize: 0.01
                     value: panel.theme[opacityControl.setting]
@@ -256,13 +317,39 @@ PanelWindow {
                 }
             }
 
+            Component {
+                id: settingFieldComponent
+
+                ColumnLayout {
+                    id: fieldControl
+                    required property var modelData
+                    Layout.fillWidth: true
+                    SectionLabel { text: fieldControl.modelData.label }
+                    TextField {
+                        Layout.fillWidth: true
+                        text: panel.theme[fieldControl.modelData.setting]
+                        placeholderText: fieldControl.modelData.hint
+                        color: panel.theme.ink
+                        placeholderTextColor: panel.theme.sumi
+                        font.family: panel.theme.mono
+                        font.pixelSize: 11
+                        selectByMouse: true
+                        Accessible.name: fieldControl.modelData.label
+                        onEditingFinished: panel.theme[fieldControl.modelData.setting] = text.trim()
+                    }
+                }
+            }
+
             RowLayout {
                 anchors.fill: parent
                 spacing: 0
 
                 Rectangle {
+                    objectName: "settingsNavigation"
                     Layout.fillHeight: true
-                    Layout.preferredWidth: surface.width < 600 ? 112 : 190
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: surface.width < 600 ? Math.min(112, Math.max(0, surface.width - 100)) : 190
+                    clip: true
                     color: Qt.rgba(panel.theme.ink.r, panel.theme.ink.g, panel.theme.ink.b, 0.05)
                     ColumnLayout {
                         anchors.fill: parent
@@ -275,7 +362,7 @@ PanelWindow {
                             Layout.topMargin: 10; Layout.bottomMargin: 18
                         }
                         Repeater {
-                            model: ["Bar", "Appearance", "Widgets", "Desktop"]
+                            model: ["Bar", "Appearance", "Widgets", "Desktop", "Lock screen", "Windows"]
                             delegate: ActionButton {
                                 required property string modelData
                                 required property int index
@@ -297,36 +384,70 @@ PanelWindow {
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumWidth: 0
 
-                    ActionButton {
-                        id: closeButton
-                        anchors.top: parent.top; anchors.right: parent.right
-                        anchors.margins: 14
-                        width: 34; implicitWidth: 34
-                        text: "\u00d7"
-                        Accessible.name: "Close settings"
-                        onClicked: panel.close()
-                        z: 2
+                    RowLayout {
+                        id: header
+                        objectName: "settingsHeader"
+                        anchors.top: parent.top
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.topMargin: 14
+                        anchors.leftMargin: Math.min(24, Math.max(0, (parent.width - 34) / 2))
+                        anchors.rightMargin: anchors.leftMargin
+                        height: 34
+                        spacing: 8
+
+                        Heading {
+                            objectName: "settingsHeading"
+                            text: ["Bar", "Appearance", "Widgets", "Desktop", "Lock screen", "Windows"][panel.page]
+                            Layout.minimumWidth: 0
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                        }
+                        ActionButton {
+                            id: closeButton
+                            objectName: "settingsClose"
+                            Layout.preferredWidth: 34
+                            Layout.minimumWidth: 34
+                            implicitWidth: 34
+                            text: "\u00d7"
+                            Accessible.name: "Close settings"
+                            onClicked: panel.close()
+                        }
                     }
 
                     ScrollView {
-                        anchors.fill: parent
+                        objectName: "settingsScroll"
+                        anchors.top: header.bottom
+                        anchors.left: parent.left; anchors.right: parent.right
                         anchors.leftMargin: 24; anchors.rightMargin: 24
-                        anchors.topMargin: 24; anchors.bottomMargin: 20
+                        anchors.topMargin: 10
+                        height: Math.max(0, parent.height - y - 20)
                         clip: true
                         contentWidth: availableWidth
+                        ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                         ColumnLayout {
                             width: parent.width
                             spacing: 10
 
-                            Heading { text: ["Bar", "Appearance", "Widgets", "Desktop"][panel.page]; Layout.rightMargin: 42 }
                             Text {
                                 visible: panel.batchMessage !== ""
                                 text: panel.batchMessage
                                 color: panel.batchError ? panel.theme.seal : panel.theme.sumiHi
                                 font.family: panel.theme.mono; font.pixelSize: 11
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
+                            }
+
+                            WindowSettings {
+                                visible: panel.page === 5
+                                theme: panel.theme
+                                settingsData: windowSettingsController.draft
+                                message: windowSettingsController.message
+                                failed: windowSettingsController.failed
+                                onEdited: function(value) { windowSettingsController.update(value) }
+                                Layout.fillWidth: true
                             }
 
                             ColumnLayout {
@@ -447,6 +568,76 @@ PanelWindow {
                                 SectionLabel { text: "Formats" }
                                 Toggle { text: "12-hour clock"; setting: "clock12h" }
                                 Toggle { text: "Imperial weather units"; setting: "weatherImperial" }
+                            }
+                            ColumnLayout {
+                                visible: panel.page === 4
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Choice {
+                                    label: "Authentication screen"; setting: "lockOutput"
+                                    options: panel.lockOutputOptions()
+                                }
+                                Choice {
+                                    label: "Secondary screens"; setting: "lockSecondaryMode"
+                                    options: [{label: "Photo", value: 0}, {label: "Widgets", value: 1}, {label: "Black", value: 2}]
+                                }
+                                ColumnLayout {
+                                    visible: panel.theme.lockSecondaryMode === 0
+                                    Layout.fillWidth: true
+                                    Repeater {
+                                        model: [{label: "Photo directory", setting: "lockPhotoDirectory", hint: "~/Pictures/wallpapers"}]
+                                        delegate: settingFieldComponent
+                                    }
+                                    SectionLabel { text: "Photo change interval (seconds)" }
+                                    SpinBox {
+                                        from: 5; to: 86400; stepSize: 5; editable: true
+                                        value: panel.theme.lockPhotoInterval
+                                        Accessible.name: "Photo change interval in seconds"
+                                        onValueModified: panel.theme.lockPhotoInterval = value
+                                    }
+                                }
+                                ColumnLayout {
+                                    visible: panel.theme.lockSecondaryMode === 1
+                                    Layout.fillWidth: true
+                                    SectionLabel { text: "Secondary widgets and read-only panels" }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "Selected panels are visible while locked. Weather can reveal your location and Player can reveal media details. Open notifications reveal their contents to anyone viewing the screen."
+                                        color: panel.theme.sumi; font.family: panel.theme.mono; font.pixelSize: 10
+                                        wrapMode: Text.Wrap
+                                    }
+                                    OpacityControl { label: "Panel background opacity"; setting: "lockPanelOpacity" }
+                                    OpacityControl { label: "Wallpaper blur behind panels"; setting: "lockPanelBlur" }
+                                    ActionButton {
+                                        objectName: "transparent-lock-panels"
+                                        text: "Transparent panels"
+                                        enabled: panel.theme.lockPanelOpacity !== 0 || panel.theme.lockPanelBlur !== 0
+                                        onClicked: {
+                                            panel.theme.lockPanelOpacity = 0
+                                            panel.theme.lockPanelBlur = 0
+                                        }
+                                    }
+                                    LockLayoutEditor { theme: panel.theme; kind: "widgets"; Layout.fillWidth: true }
+                                    Choice {
+                                        label: "Notification privacy"; setting: "lockNotificationMode"
+                                        options: [{label: "Privacy", value: "privacy"}, {label: "Open", value: "open"}]
+                                    }
+                                    Repeater {
+                                        model: [
+                                            {label: "News RSS or Atom URL", setting: "lockNewsUrl", hint: "BBC News (default)"},
+                                            {label: "Gold API URL", setting: "lockGoldUrl", hint: "Gold API XAU/USD (default)"},
+                                            {label: "Stock chart API URL", setting: "lockStockUrl", hint: "Yahoo Finance S&P 500 (default)"}
+                                        ]
+                                        delegate: settingFieldComponent
+                                    }
+                                }
+                                SectionLabel { text: "Wallpaper and authentication appearance" }
+                                OpacityControl { label: "Wallpaper blur (all screens)"; setting: "lockBlur" }
+                                OpacityControl { label: "Wallpaper dimming (all screens)"; setting: "lockDim" }
+                                Toggle { text: "Show avatar"; setting: "lockShowAvatar" }
+                                Toggle { text: "12-hour clock"; setting: "lockClock12h" }
+                                SectionLabel { text: "Authentication layout" }
+                                LockLayoutEditor { theme: panel.theme; kind: "auth"; Layout.fillWidth: true }
                             }
                             Item { Layout.fillHeight: true }
                         }

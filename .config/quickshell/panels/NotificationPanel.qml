@@ -36,6 +36,9 @@ PanelWindow {
         return out
     }
     readonly property int unreadCount: pending.length
+    readonly property bool countAvailable: notificationBackend.kind === "swaync"
+        || (notificationBackend.kind === "mako" && cacheLoaded)
+    readonly property bool detailsAvailable: notificationBackend.kind === "mako" && cacheLoaded
     // scrollable list height cap, clamped to the monitor
     readonly property int listCap: Math.max(120, Math.min(420, notifPanel.height - 220))
 

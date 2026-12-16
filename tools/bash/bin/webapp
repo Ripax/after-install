@@ -7,27 +7,154 @@ set -e
 
 APPLICATIONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="$APPLICATIONS_DIR/icons"
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$SCRIPT_DIR/webapp-shortcuts.sh"
 
-if (( $# < 3 )); then
-  echo -e "\e[32mLet's create a new web app you can start with the app launcher.\n\e[0m"
-  APP_NAME=$(gum input --prompt "Name> " --placeholder "My favorite web app")
-  APP_URL=$(gum input --prompt "URL> " --placeholder "https://example.com")
-  if [[ ! $APP_URL =~ ^[a-zA-Z][a-zA-Z0-9+.-]*: ]]; then
-    APP_URL="https://$APP_URL"
+if [[ ${1:-} == "--help" || ${1:-} == "-h" ]]; then
+  printf 'Usage: %s [name url icon [custom-exec] [mime-types]]\n' "${0##*/}"
+  exit 0
+fi
+
+if (( $# == 0 )); then
+  if ! command -v gum >/dev/null; then
+    printf 'Error: gum is required for interactive mode.\n' >&2
+    exit 1
+  fi
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    printf 'Error: interactive mode requires a terminal.\n' >&2
+    exit 1
   fi
 
-  # Try to fetch favicon automatically first.
-  FAVICON_URL="https://www.google.com/s2/favicons?domain=${APP_URL}&sz=128"
-  mkdir -p "$ICON_DIR"
-  if curl -fsSL -o "$ICON_DIR/$APP_NAME.png" "$FAVICON_URL" && [[ -s $ICON_DIR/$APP_NAME.png ]]; then
-    ICON_REF="$APP_NAME.png"
+  export GUM_CHOOSE_CURSOR_FOREGROUND=6 GUM_CHOOSE_SELECTED_FOREGROUND=6
+  export GUM_CHOOSE_HEADER_FOREGROUND=4 GUM_INPUT_CURSOR_FOREGROUND=6
+  export GUM_INPUT_PLACEHOLDER_FOREGROUND=8 GUM_INPUT_HEADER_FOREGROUND=4
+  export GUM_CONFIRM_PROMPT_FOREGROUND=4 GUM_CONFIRM_SELECTED_FOREGROUND=0
+  export GUM_CONFIRM_SELECTED_BACKGROUND=6 GUM_CONFIRM_UNSELECTED_FOREGROUND=7
+  export GUM_CONFIRM_UNSELECTED_BACKGROUND=''
+
+  clear
+  gum style --foreground 6 --bold '  WEB APP STUDIO'
+  gum style '  Your favorite sites, right on your desktop.'
+  printf '\n'
+  gum style --border rounded --border-foreground 4 --padding '1 2' \
+    'YOUR WEB APPS' \
+    'Create and remove website launchers from one place.' \
+    '' \
+    '01  Choose a name and website' \
+    '02  Pick an icon or fetch the site favicon' \
+    '03  Review and add it to your app launcher'
+  printf '\n'
+  action=$(gum choose --header 'What would you like to do?' \
+    'Create a web app' 'Remove a web app' 'Quit') || exit 0
+  if [[ $action == 'Remove a web app' ]]; then
+    webapps=()
+    for desktop_file in "$APPLICATIONS_DIR"/*.desktop; do
+      [[ -f $desktop_file && ! -L $desktop_file ]] || continue
+      grep -Eq '^NoDisplay=true[[:space:]]*$' "$desktop_file" && continue
+      if grep -Eq '^X-WebApp-Studio=true[[:space:]]*$' "$desktop_file" || \
+        grep -Eq '^Exec=[[:space:]]*"?([^[:space:]"]*/)?launch_webapp"?([[:space:]]|$)' "$desktop_file"; then
+        webapps+=("${desktop_file##*/}")
+      fi
+    done
+    printf '\n'
+    gum style --foreground 6 --bold '  REMOVE A WEB APP'
+    if (( ${#webapps[@]} == 0 )); then
+      printf '  No web app launchers found.\n'
+      if gum confirm 'Return to the main menu?'; then
+        exec "$0"
+      fi
+      exit 0
+    fi
+    selected=$(gum choose --header 'Select a launcher to remove' -- "${webapps[@]}") || exit 0
+    found=false
+    for desktop_file in "${webapps[@]}"; do
+      if [[ $desktop_file == "$selected" ]]; then
+        found=true
+        break
+      fi
+    done
+    [[ $found == true && -f $APPLICATIONS_DIR/$selected && ! -L $APPLICATIONS_DIR/$selected ]] || exit 1
+    printf '\n'
+    gum style --border rounded --border-foreground 4 --padding '1 2' \
+      "Launcher  $APPLICATIONS_DIR/$selected" \
+      'An unshared app icon will also be removed; website data will be kept.'
+    if gum confirm 'Remove this launcher?' --default=false; then
+      shortcut_status=0
+      webapp_shortcut_remove "$APPLICATIONS_DIR/$selected" || shortcut_status=$?
+      if (( shortcut_status == 2 )); then
+        exit 0
+      elif (( shortcut_status != 0 )); then
+        printf 'Error: launcher was not removed because its shortcut could not be cleaned up.\n' >&2
+        exit 1
+      fi
+      icon_path=$(sed -n 's/^Icon=//p' "$APPLICATIONS_DIR/$selected" | head -n 1)
+      rm -- "$APPLICATIONS_DIR/$selected"
+      icon_name=${icon_path#"$ICON_DIR"/}
+      if [[ $icon_path == "$ICON_DIR/"* && $icon_name != */* && -n $icon_name && -f $icon_path && ! -L $icon_path ]]; then
+        icon_shared=false
+        for desktop_file in "$APPLICATIONS_DIR"/*.desktop; do
+          [[ -f $desktop_file ]] || continue
+          if grep -Fqx -- "Icon=$icon_path" "$desktop_file"; then
+            icon_shared=true
+            break
+          fi
+        done
+        if [[ $icon_shared == false ]]; then
+          rm -- "$icon_path"
+        fi
+      fi
+      printf '\n  Removed %s.\n' "$selected"
+    fi
+    if gum confirm 'Return to the main menu?'; then
+      exec "$0"
+    fi
+    exit 0
+  fi
+  [[ $action == 'Create a web app' ]] || exit 0
+
+  printf '\n'
+  gum style --foreground 6 --bold '  01 / APP DETAILS'
+  APP_NAME=$(gum input --prompt '  Name  ' --placeholder 'e.g. Zoom') || exit 0
+  APP_URL=$(gum input --prompt '  URL   ' --placeholder 'e.g. https://app.zoom.us') || exit 0
+  if [[ -z $APP_NAME || -z $APP_URL ]]; then
+    printf 'Error: name and URL are required.\n' >&2
+    exit 1
+  fi
+  if [[ $APP_NAME == */* || $APP_NAME == *$'\n'* || $APP_NAME == *$'\r'* || $APP_NAME == '.' || $APP_NAME == '..' ]]; then
+    printf 'Error: name must not contain slashes or line breaks.\n' >&2
+    exit 1
+  fi
+  [[ $APP_URL =~ ^[a-zA-Z][a-zA-Z0-9+.-]*: ]] || APP_URL="https://$APP_URL"
+
+  printf '\n'
+  gum style --foreground 6 --bold '  02 / ICON'
+  icon_choice=$(gum choose --header 'Choose an icon source' \
+    'Fetch website favicon' 'Enter an icon URL or filename') || exit 0
+  ICON_REF=''
+  if [[ $icon_choice == 'Enter an icon URL or filename' ]]; then
+    ICON_REF=$(gum input --prompt '  Icon  ' --placeholder 'https://... or a filename in the icons folder') || exit 0
+    if [[ -z $ICON_REF ]]; then
+      printf 'Error: an icon URL or filename is required.\n' >&2
+      exit 1
+    fi
+  fi
+
+  printf '\n'
+  gum style --foreground 6 --bold '  03 / REVIEW'
+  gum style --border rounded --border-foreground 4 --padding '1 2' \
+    "Name     $APP_NAME" "Website  $APP_URL" "Icon     ${ICON_REF:-Website favicon}" \
+    "Launcher $APPLICATIONS_DIR/$APP_NAME.desktop"
+  if [[ -e $APPLICATIONS_DIR/$APP_NAME.desktop ]]; then
+    gum confirm 'A launcher with this name exists. Replace it?' || exit 0
   else
-    ICON_REF=$(gum input --prompt "Icon URL> " --placeholder "Could not fetch favicon automatically. Enter PNG icon URL (see https://dashboardicons.com)")
+    gum confirm 'Create this web app?' || exit 0
   fi
-
   CUSTOM_EXEC=""
   MIME_TYPES=""
   INTERACTIVE_MODE=true
+elif (( $# < 3 )); then
+  printf 'Usage: %s [name url icon [custom-exec] [mime-types]]\n' "${0##*/}" >&2
+  exit 1
 else
   APP_NAME="$1"
   APP_URL="$2"
@@ -41,8 +168,8 @@ else
 fi
 
 # Ensure valid execution
-if [[ -z $APP_NAME || -z $APP_URL ]]; then
-  echo "You must set app name and app URL!"
+if [[ -z $APP_NAME || -z $APP_URL || $APP_NAME == */* || $APP_NAME == *$'\n'* || $APP_NAME == *$'\r'* || $APP_NAME == '.' || $APP_NAME == '..' || $APP_URL == *$'\n'* || $APP_URL == *$'\r'* ]]; then
+  echo "Error: provide a valid app name and URL." >&2
   exit 1
 fi
 
@@ -67,7 +194,6 @@ fi
 if [[ -n $CUSTOM_EXEC ]]; then
   EXEC_COMMAND="$CUSTOM_EXEC"
 else
-  SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   LAUNCHER="$SCRIPT_DIR/launch_webapp"
   if [[ ! -x $LAUNCHER ]]; then
     LAUNCHER=$(command -v launch_webapp || true)
@@ -101,6 +227,7 @@ Terminal=false
 Type=Application
 Icon=$ICON_PATH
 StartupNotify=true
+X-WebApp-Studio=true
 EOF
 
 # Add mime types if provided
@@ -111,5 +238,15 @@ fi
 chmod +x "$DESKTOP_FILE"
 
 if [[ $INTERACTIVE_MODE == "true" ]]; then
-  echo -e "You can now find $APP_NAME using the app launcher (SUPER + F)\n"
+  printf '\n'
+  gum style --border rounded --border-foreground 2 --padding '1 2' \
+    'WEB APP CREATED' "$APP_NAME is ready in your application launcher." \
+    "Website  $APP_URL" "Launcher $DESKTOP_FILE"
+  printf '\n'
+  if gum confirm 'Add a Hyprland shortcut for this app?' --default=false; then
+    if ! webapp_shortcut_add "$DESKTOP_FILE"; then
+      printf 'The app was created, but its shortcut could not be added or applied.\n' >&2
+    fi
+  fi
+  "$SCRIPT_DIR/show-done" --timeout 3
 fi
