@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Name=Facebook
+Comment=Facebook
+Exec="/home/rion/dev/after-install/tools/bash/bin/launch_webapp" "https://www.facebook.com/"
+Terminal=false
+Type=Application
+Icon=/home/rion/.local/share/applications/icons/Facebook.png
+StartupNotify=true
+X-WebApp-Studio=true

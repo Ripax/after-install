@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=WebApp Studio
+Comment=Create desktop launchers for websites
+Exec=kitty --class webapp-studio --title "Web App Studio" /home/rion/tools/bash/bin/webapp
+Icon=applications-internet
+Terminal=false
+Categories=Utility;
+StartupNotify=true

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Name=FlatIcon
+Comment=FlatIcon
+Exec="/home/rion/dev/after-install/tools/bash/bin/launch_webapp" "https://www.flaticon.com/"
+Terminal=false
+Type=Application
+Icon=/home/rion/.local/share/applications/icons/FlatIcon.png
+StartupNotify=true
