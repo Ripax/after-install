@@ -1,6 +1,11 @@
 After Install
 =============
 
+v1.1.1
+------
+* Fixed an issue with offline restore on certain Btrfs layouts.
+* Release 1.1.1 fresh install tested.
+
 v1.1.0
 ------
 * Added pre-install system backups with read-only Btrfs snapshots and a
