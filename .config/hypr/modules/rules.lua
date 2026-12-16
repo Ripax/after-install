@@ -8,6 +8,8 @@ hl.window_rule({
 
 local opacity_blur_excluded_classes = {
     "^pcoip-client$",
+    "^zoom$",
+    "^vlc$"
 }
 
 for index, class in ipairs(opacity_blur_excluded_classes) do

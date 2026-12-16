@@ -17,6 +17,9 @@ Item {
     required property var variantHost
     readonly property string variantId: "v1"
     readonly property alias settingsTheme: theme
+    readonly property alias weatherData: weatherPanel
+    readonly property alias notificationData: notificationPanel
+    property bool lockWeatherActive: false
     readonly property bool ready: lifecycleReady()
 
     width: 0
@@ -280,13 +283,13 @@ Item {
     AiUsagePanel { root: theme }
     VolumePanel { root: theme }
     TrayPanel { root: theme }
-    NotificationPanel { root: theme }
+    NotificationPanel { id: notificationPanel; root: theme }
     NetworkPanel { root: theme }
     BluetoothPanel { root: theme }
     BatteryPanel { root: theme }
     BrightnessPanel { root: theme }
     MprisPanel { root: theme }
-    WeatherPanel { root: theme }
+    WeatherPanel { id: weatherPanel; root: theme; lockWeatherActive: root.lockWeatherActive }
     WorkspacePanel { root: theme }
     ControlPanel { root: theme }
     PowerMenu { root: theme }

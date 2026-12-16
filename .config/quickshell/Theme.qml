@@ -1393,6 +1393,23 @@ Item {
     property string launcherLogoIcon: "hyprland"  // see launcherLogoIconGlyph()
     property bool   weatherImperial: false   // false = °C / km·h, true = °F / mph
     property bool   clock12h:        true    // false = 24h, true = 12h (AM/PM)
+    property string lockOutput: "DP-3"
+    property int lockSecondaryMode: 0
+    property real lockBlur: 0.8
+    property real lockDim: 0.45
+    property bool lockShowAvatar: true
+    property bool lockClock12h: false
+    property string lockPhotoDirectory: "~/Pictures/wallpapers"
+    property int lockPhotoInterval: 30
+    property string lockNewsUrl: ""
+    property string lockGoldUrl: ""
+    property string lockStockUrl: ""
+    property var lockAuthLayout: []
+    property var lockWidgetLayout: []
+    property string lockWidgetLayoutMode: "manual"
+    property string lockNotificationMode: "privacy"
+    property real lockPanelOpacity: 0
+    property real lockPanelBlur: 0
 
     // ── widget/workspace state persistence ──
     readonly property string widgetsCachePath: Quickshell.env("HOME") + "/.cache/quickshell_widgets"
@@ -1438,6 +1455,23 @@ Item {
     onBarPositionChanged:      if (_widgetsLoaded) saveWidgets()
     onBarOpacityChanged:       if (_widgetsLoaded) saveWidgets()
     onPillOpacityChanged:      if (_widgetsLoaded) saveWidgets()
+    onLockOutputChanged:       if (_widgetsLoaded) saveWidgets()
+    onLockSecondaryModeChanged: if (_widgetsLoaded) saveWidgets()
+    onLockBlurChanged:         if (_widgetsLoaded) saveWidgets()
+    onLockDimChanged:          if (_widgetsLoaded) saveWidgets()
+    onLockShowAvatarChanged:   if (_widgetsLoaded) saveWidgets()
+    onLockClock12hChanged:     if (_widgetsLoaded) saveWidgets()
+    onLockPhotoDirectoryChanged: if (_widgetsLoaded) saveWidgets()
+    onLockPhotoIntervalChanged: if (_widgetsLoaded) saveWidgets()
+    onLockNewsUrlChanged:      if (_widgetsLoaded) saveWidgets()
+    onLockGoldUrlChanged:      if (_widgetsLoaded) saveWidgets()
+    onLockStockUrlChanged:     if (_widgetsLoaded) saveWidgets()
+    onLockAuthLayoutChanged:   if (_widgetsLoaded) saveWidgets()
+    onLockWidgetLayoutChanged: if (_widgetsLoaded) saveWidgets()
+    onLockWidgetLayoutModeChanged: if (_widgetsLoaded) saveWidgets()
+    onLockNotificationModeChanged: if (_widgetsLoaded) saveWidgets()
+    onLockPanelOpacityChanged: if (_widgetsLoaded) saveWidgets()
+    onLockPanelBlurChanged: if (_widgetsLoaded) saveWidgets()
 
     function saveWidgets() {
         var line = (modMemory    ? "1" : "0") + " "
@@ -1479,10 +1513,16 @@ Item {
                  + (archBadgeShell    ? "1" : "0") + " "  // +31 updater shell badge
                  + (compactMpris      ? "1" : "0") + " " // +32 V2 FULL / muse presentation
                  + barOpacity.toFixed(2) + " "
-                 + pillOpacity.toFixed(2)
+                 + pillOpacity.toFixed(2) + " "
+                 + (/^[A-Za-z0-9_.-]+$/.test(lockOutput) ? lockOutput : "-") + " "
+                 + lockSecondaryMode + " " + lockBlur.toFixed(2) + " " + lockDim.toFixed(2) + " "
+                 + (lockShowAvatar ? "1" : "0") + " " + (lockClock12h ? "1" : "0")
+                 + " " + encodeURIComponent(JSON.stringify([lockPhotoDirectory, lockPhotoInterval, lockNewsUrl, lockGoldUrl, lockStockUrl, lockAuthLayout, lockWidgetLayout, lockNotificationMode, lockPanelOpacity, lockPanelBlur, lockWidgetLayoutMode])).replace(/'/g, "%27")
         widgetSaveProc.command = ["bash", "-c",
-            "echo '" + line + "' > '" + widgetsCachePath + "'"]
+            "umask 077; tmp=$(mktemp \"${1}.XXXXXX\") || exit 1; cat > \"$tmp\" && mv -f \"$tmp\" \"$1\"", "widget-save", widgetsCachePath]
         widgetSaveProc.running = false
+        widgetSaveProc.payload = line + "\n"
+        widgetSaveProc.stdinEnabled = true
         widgetSaveProc.running = true
     }
 
@@ -1686,13 +1726,49 @@ Item {
                         theme.barOpacity = Math.max(0, Math.min(1, Number(parts[wsField + 33])))
                     if (parts.length > wsField + 34 && isFinite(Number(parts[wsField + 34])))
                         theme.pillOpacity = Math.max(0, Math.min(1, Number(parts[wsField + 34])))
+                    if (parts.length > wsField + 35 && /^[A-Za-z0-9_.-]+$/.test(parts[wsField + 35]))
+                        theme.lockOutput = parts[wsField + 35] === "-" ? "" : parts[wsField + 35]
+                    if (parts.length > wsField + 36 && /^[0-2]$/.test(parts[wsField + 36]))
+                        theme.lockSecondaryMode = Number(parts[wsField + 36])
+                    if (parts.length > wsField + 37 && parts[wsField + 37] !== "" && isFinite(Number(parts[wsField + 37])))
+                        theme.lockBlur = Math.max(0, Math.min(1, Number(parts[wsField + 37])))
+                    if (parts.length > wsField + 38 && parts[wsField + 38] !== "" && isFinite(Number(parts[wsField + 38])))
+                        theme.lockDim = Math.max(0, Math.min(1, Number(parts[wsField + 38])))
+                    if (parts.length > wsField + 39 && /^[01]$/.test(parts[wsField + 39]))
+                        theme.lockShowAvatar = parts[wsField + 39] === "1"
+                    if (parts.length > wsField + 40 && /^[01]$/.test(parts[wsField + 40]))
+                        theme.lockClock12h = parts[wsField + 40] === "1"
+                    if (parts.length > wsField + 41) {
+                        try {
+                            let lockExtras = JSON.parse(decodeURIComponent(parts[wsField + 41]))
+                            if (Array.isArray(lockExtras)) {
+                                if (typeof lockExtras[0] === "string") theme.lockPhotoDirectory = lockExtras[0]
+                                if (Number.isInteger(lockExtras[1])) theme.lockPhotoInterval = Math.max(5, Math.min(86400, lockExtras[1]))
+                                if (typeof lockExtras[2] === "string") theme.lockNewsUrl = lockExtras[2]
+                                if (typeof lockExtras[3] === "string") theme.lockGoldUrl = lockExtras[3]
+                                if (typeof lockExtras[4] === "string") theme.lockStockUrl = lockExtras[4]
+                                if (Array.isArray(lockExtras[5])) theme.lockAuthLayout = lockExtras[5]
+                                if (Array.isArray(lockExtras[6])) theme.lockWidgetLayout = lockExtras[6]
+                                theme.lockNotificationMode = lockExtras[7] === "open" ? "open" : "privacy"
+                                if (typeof lockExtras[8] === "number" && isFinite(lockExtras[8]))
+                                    theme.lockPanelOpacity = Math.max(0, Math.min(1, lockExtras[8]))
+                                if (typeof lockExtras[9] === "number" && isFinite(lockExtras[9]))
+                                    theme.lockPanelBlur = Math.max(0, Math.min(1, lockExtras[9]))
+                                theme.lockWidgetLayoutMode = lockExtras[10] === "grid" ? "grid" : "manual"
+                            }
+                        } catch (error) {}
+                    }
                 }
                 theme._widgetsLoaded = true
             }
         }
     }
 
-    Process { id: widgetSaveProc }
+    Process {
+        id: widgetSaveProc
+        property string payload: ""
+        onStarted: { write(payload); stdinEnabled = false }
+    }
 
     // ── New widget panel states ──
     property bool networkVisible:   false
