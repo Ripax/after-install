@@ -15,7 +15,7 @@ EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 def scan(directory):
     photos = []
     try:
-        with os.scandir(directory) as entries:
+        with os.scandir(os.path.expanduser(directory)) as entries:
             for entry in itertools.islice(entries, MAX_ENTRIES):
                 try:
                     if entry.is_file(follow_symlinks=False) and Path(entry.name).suffix.lower() in EXTENSIONS:
@@ -30,4 +30,13 @@ def scan(directory):
 
 
 if __name__ == "__main__":
-    json.dump(scan(sys.argv[1]), sys.stdout)
+    if len(sys.argv) > 1:
+        directory = sys.argv[1]
+    else:
+        try:
+            directory = json.load(sys.stdin)["directory"]
+            if not isinstance(directory, str):
+                raise ValueError("Invalid directory")
+        except (ValueError, KeyError, TypeError):
+            directory = ""
+    json.dump(scan(directory), sys.stdout)

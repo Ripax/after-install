@@ -1,4 +1,8 @@
 import importlib.util
+import os
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +40,21 @@ class LockPhotosTest(unittest.TestCase):
                 self.assertEqual(len(photos.scan(root)), 3)
             with patch.object(photos, "MAX_ENTRIES", 2):
                 self.assertEqual(len(photos.scan(root)), 2)
+
+    def test_expands_home_directory(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"HOME": directory}):
+            root = Path(directory) / "photos with spaces"
+            root.mkdir()
+            (root / "example.jpg").touch()
+            self.assertEqual(photos.scan("~/photos with spaces"), [(root / "example.jpg").as_uri()])
+
+    def test_scanner_accepts_private_path_over_stdin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            photo = Path(directory) / "photo.jpg"
+            photo.touch()
+            result = subprocess.run([sys.executable, spec.origin], input=json.dumps({"directory": directory}),
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout), [photo.as_uri()])
 
 
 if __name__ == "__main__":

@@ -6,26 +6,48 @@ LockPhotoState {
     id: root
 
     property string directory: Quickshell.env("HOME") + "/Pictures/wallpapers"
+    property bool rescanPending: false
 
     function refresh() {
-        if (active && !scanProcess.running)
+        if (!active)
+            return
+        if (scanProcess.running)
+            rescanPending = true
+        else {
+            scanProcess.payload = JSON.stringify({ directory: directory })
+            scanProcess.stdinEnabled = true
             scanProcess.running = true
+        }
+    }
+
+    onDirectoryChanged: {
+        photos = []
+        index = 0
+        if (active && scanProcess.running)
+            rescanPending = true
+        else
+            refresh()
     }
 
     onActiveChanged: {
         if (active)
             refresh()
-        else if (scanProcess.running)
-            scanProcess.running = false
+        else {
+            rescanPending = false
+            if (scanProcess.running)
+                scanProcess.running = false
+        }
     }
 
     Process {
         id: scanProcess
-        command: ["python3", Quickshell.shellDir + "/services/lock-photos.py", root.directory]
+        property string payload: ""
+        command: ["python3", Quickshell.shellDir + "/services/lock-photos.py"]
+        onStarted: { write(payload); stdinEnabled = false }
         stdout: StdioCollector {
             waitForEnd: true
             onStreamFinished: {
-                if (!root.active)
+                if (!root.active || root.rescanPending)
                     return
                 let result = []
                 try { result = JSON.parse(text) } catch (error) {}
@@ -38,6 +60,11 @@ LockPhotoState {
             }
         }
         onExited: function(exitCode, exitStatus) {
+            if (root.active && root.rescanPending) {
+                root.rescanPending = false
+                Qt.callLater(root.refresh)
+                return
+            }
             if (root.active && (exitCode !== 0 || exitStatus !== 0)) {
                 root.photos = []
                 root.index = 0

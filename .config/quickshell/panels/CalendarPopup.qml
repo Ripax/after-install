@@ -155,64 +155,17 @@ PanelWindow {
             }
 
             // ── day grid ──
-            Grid {
-                columns: 7
-                rowSpacing: 2
-                columnSpacing: 0
+            CalendarGrid {
                 width: parent.width
-                Repeater {
-                    model: root.calendarCells
-                    delegate: Item {
-                        required property var modelData
-                        required property int index
-                        width: parent.width / 7
-                        height: 28
-
-                        readonly property int dayOfWeek: index % 7
-                        readonly property bool isCurrentMonth: modelData.day !== 0
-                        readonly property bool isToday: modelData.today
-                        readonly property bool isSelected: isCurrentMonth && root.selectedDay === modelData.day && root.calendarMonthOffset === 0
-
-                        readonly property color textColor: {
-                            if (isToday) return root.seal.hsvValue < 0.5 ? root.ink : root.paper;
-                            if (!isCurrentMonth) return root.inkDeep;
-                            return dayOfWeek >= 5 ? root.seal : root.ink;
-                        }
-
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 24; height: 24; radius: 12
-                            color: root.seal
-                            visible: isToday
-                        }
-
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 24; height: 24; radius: 12
-                            border.color: root.seal; border.width: 1
-                            color: "transparent"
-                            visible: isSelected && !isToday
-                        }
-
-                        UiText {
-                            anchors.centerIn: parent
-                            text: modelData.day === 0 ? "" : modelData.day
-                            color: textColor
-                            opacity: isCurrentMonth ? 1.0 : 0.35
-                            font.family: root.mono
-                            font.pixelSize: 12
-                            font.weight: isToday ? Font.Medium : Font.Light
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: isCurrentMonth
-                            enabled: isCurrentMonth
-                            cursorShape: isCurrentMonth ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: root.selectedDay = modelData.day
-                        }
-                    }
-                }
+                cells: root.calendarCells
+                selectedDay: root.calendarMonthOffset === 0 ? root.selectedDay : 0
+                interactive: true
+                ink: root.ink
+                muted: root.inkDeep
+                accent: root.seal
+                todayText: root.seal.hsvValue < 0.5 ? root.ink : root.paper
+                fontFamily: root.mono
+                onDaySelected: function(day) { root.selectedDay = day }
             }
         }
     }

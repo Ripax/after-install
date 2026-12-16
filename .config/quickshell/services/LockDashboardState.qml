@@ -1,6 +1,9 @@
 import QtQuick
 
 Item {
+    property string newsUrl: ""
+    property string goldUrl: ""
+    property string stockUrl: ""
     property var snapshots: ({})
     property var failures: ({})
     property double now: Date.now()

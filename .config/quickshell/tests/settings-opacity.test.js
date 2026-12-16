@@ -29,7 +29,12 @@ for (const testCase of cases) {
         barSeps: [], iconOnlyGids: [], barTemperatureSource: "cpu",
         serializeWidgetColorStyles: () => "-", mprisBarStyle: "default",
         barShellStyle: "full", barBorderEnabled: true, panelTooltipBorderEnabled: true,
-        barOpacity: 0.73, pillOpacity: 0.26
+        barOpacity: 0.73, pillOpacity: 0.26,
+        lockOutput: "DP-3", lockSecondaryMode: 0, lockBlur: 0.8,
+        lockDim: 0.45, lockShowAvatar: true, lockClock12h: false,
+        lockPhotoDirectory: "~/Pictures/wallpapers", lockPhotoInterval: 30,
+        lockNewsUrl: "", lockGoldUrl: "", lockStockUrl: "", lockAuthLayout: [], lockWidgetLayout: [],
+        lockNotificationMode: "privacy", lockPanelOpacity: 0, lockPanelBlur: 0, lockWidgetLayoutMode: "manual"
     }
     const line = vm.runInNewContext(`${save[1]}\nline`, values)
     const parts = line.split(" ")

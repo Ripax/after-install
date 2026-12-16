@@ -7,6 +7,7 @@ hl.bind(main_mod .. " + SHIFT + P", hl.dsp.exec_cmd("kitty --class kitty --title
 hl.bind("mouse:277",                hl.dsp.focus({ workspace = "e+1" }))
 
 hl.bind(main_mod .. " + F",         hl.dsp.exec_cmd("qs ipc call applauncher toggle"))
+hl.bind(main_mod .. " + L",         hl.dsp.exec_cmd("qs ipc call lockscreen lock"))
 hl.bind(alt_mod .. " + C",          hl.dsp.exec_cmd("qs ipc call clock-widget toggle"))
 hl.bind(main_mod .. " + A",         hl.dsp.exec_cmd("kitty --class webapp-installer --title \"Webapp Installer\" --override remember_window_size=no --override tab_bar_min_tabs=2 --override initial_window_width=115c --override initial_window_height=23c webapp"))
 hl.bind(main_mod .. " + SHIFT + A", hl.dsp.exec_cmd("qs ipc call controlpanel toggle"))
