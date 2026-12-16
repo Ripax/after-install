@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell.Hyprland
 import "modules" as V1
-import "variants/V2/modules" as V2
 
 Item {
     id: test
@@ -28,7 +27,6 @@ Item {
     function gotoWorkspace(id) {}
 
     V1.WorkspaceWidget { id: v1; root: test }
-    V2.WorkspaceWidget { id: v2; root: test }
 
     function cells(item, result) {
         if (item.wsId !== undefined) result.push(item)
@@ -68,13 +66,13 @@ Item {
         interval: 1500
         running: true
         onTriggered: {
-            if (!test.verify(v1, true) || !test.verify(v2, true)) {
+            if (!test.verify(v1, true)) {
                 console.error("Workspace app window selection failed")
                 Qt.exit(1)
                 return
             }
             test.workspaceStyle = "default"
-            if (!test.verify(v1, false) || !test.verify(v2, false)) {
+            if (!test.verify(v1, false)) {
                 console.error("Workspace app window selection remained active")
                 Qt.exit(1)
                 return

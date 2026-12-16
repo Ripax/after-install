@@ -77,24 +77,45 @@ Item {
 
     IpcHandler {
         target: "lifecycle"
-        function version(): string {
-            return router.variantHost.runningVariant === "v2" ? "V2" : "V1"
-        }
+        function version(): string { return "V1" }
         function ready(): bool { return router.variantHost.ready }
     }
 
     IpcHandler {
         target: "variant"
-        function current(): string { return router.variantHost.runningVariant }
+        function current(): string { return "v1" }
         function state(): string { return router.variantHost.phase }
-        function error(): string { return router.variantHost.lastError }
-        function activate(version: string): void { router.variantHost.requestSwitch(version) }
+        function error(): string { return "" }
     }
 
     IpcHandler {
         target: "layout"
         function lock(): void { router.invoke("layoutLock") }
         function unlock(): void { router.invoke("layoutUnlock") }
+    }
+
+    IpcHandler {
+        target: "controlpanel"
+        function toggle(): void { router.invoke("toggleControlPanel") }
+    }
+
+    IpcHandler {
+        target: "systemMonitor-widget"
+        function toggle(): void { router.invoke("toggleSystemMonitor") }
+    }
+
+    IpcHandler {
+        target: "clock-widget"
+        function toggle(): void { router.invoke("toggleClockWidget") }
+    }
+
+    IpcHandler {
+        target: "powermenu"
+        function toggle(): void { router.invoke("togglePowerMenu") }
+        function close(): void { router.invoke("closePowerMenu") }
+        function isOpen(): bool {
+            return router.canDispatch() && router.variantHost.activeItem.powerMenuIsOpen()
+        }
     }
 
     IpcHandler {
@@ -109,7 +130,7 @@ Item {
     }
 
     IpcHandler {
-        target: "omarchy.system-update"
+        target: "system-update"
         function refresh(): void { router.systemRefresh() }
     }
 
@@ -137,7 +158,7 @@ Item {
 
     Connections {
         target: router.variantHost
-        function onPhaseChanged() {
+        function onReadyChanged() {
             if (router.variantHost.ready) router.flush()
         }
     }

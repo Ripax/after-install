@@ -1,0 +1,28 @@
+[colors]
+[colors.primary]
+background = "#202e37"
+foreground = "#454f4f"
+
+[colors.normal]
+black   = "#202e37"
+red     = "#545b58"
+green   = "#3e4a4f"
+yellow  = "#424d50"
+blue    = "#3b484d"
+magenta = "#3b474d"
+cyan    = "#3c494e"
+white   = "#454f4f"
+
+[colors.bright]
+black   = "#374246"
+red     = "#545b58"
+green   = "#3e4a4f"
+yellow  = "#424d50"
+blue    = "#3b484d"
+magenta = "#3b474d"
+cyan    = "#3c494e"
+white   = "#545c59"
+
+[colors.cursor]
+text   = "#202e37"
+cursor = "#454f4f"

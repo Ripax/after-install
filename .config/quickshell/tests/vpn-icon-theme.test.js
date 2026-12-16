@@ -4,8 +4,7 @@ const path = require("node:path")
 const vm = require("node:vm")
 
 const cases = [
-    { file: "modules/NetworkWidget.qml", color: "root.seal" },
-    { file: "variants/V2/modules/NetworkWidget.qml", color: "rootMod.contentColor" }
+    { file: "modules/NetworkWidget.qml", color: "root.seal" }
 ]
 
 for (const testCase of cases) {

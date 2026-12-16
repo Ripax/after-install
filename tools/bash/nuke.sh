@@ -2,9 +2,9 @@
 # Author - Anupam Biswas
 
 resize -s 25 95
-printf '\e]11;#2E3436\a'
+printf '\033]11;#2E3436\a'
 
-cp /home/rion/HTMLDiggerPictures/.icon.png $HOME/Pictures/.icon.png
+cp /home/rion/HTMLDiggerPictures/.icon.png "$HOME/Pictures/.icon.png"
 clear
 /bin/cat <<'HTMLDigger'
 *****************************************
@@ -15,28 +15,20 @@ clear
 HTMLDigger
 tput setaf 3
 
-echo -e "*******************************"
-echo -e "Your date & time is "
+printf '%s\n' '*******************************' 'Your date & time is '
 date
-echo -e "*******************************"
+printf '%s\n' '*******************************'
 
-echo -e "\033[1;31m your working server name is\033[Om :\e[5m ${UNAME}.${DIST}.${SARCH} \e[25m"
+printf '\033[1;31m your working server name is\033[0m :\033[5m %s.%s.%s \033[25m\n' "$UNAME" "$DIST" "$SARCH"
 
-echo -e "\e[2m info \e[Om:"
-echo ""
-echo "        name         $USER"
-echo "        host         $HOSTNAME"
-echo "        discipline   $DEFAULT_DISCIPLINE"
-echo "        site         ${MPC_SITE}"
-echo "        Nuke Version ${NUKE_VERSION}"
-echo ""
-echo ""
+printf '\033[2m info \033[0m:\n\n'
+printf '        name         %s\n        host         %s\n        discipline   %s\n        site         %s\n        Nuke Version %s\n\n\n' \
+	"$USER" "$HOSTNAME" "$DEFAULT_DISCIPLINE" "$SITE" "$NUKE_VERSION"
 
-echo ""
-echo -e "nuke idle checker run in \e[lm ${HOSTNAME} \e[21;0m by \e[lm ${USER} \e[Om beta Version"
-echo ""
-echo ""
-ifecno -e "Normal \e[1mBold \e[21mNormal"
+printf '\nnuke idle checker run in \033[1m%s \033[21;0m by \033[1m%s \033[0m beta Version\n\n\n' "$HOSTNAME" "$USER"
+printf 'Normal \033[1mBold \033[21mNormal\n'
 
 notify-send "Congratulations $USER" "You are now HTMLDigger team member." -u normal -i "$HOME/Pictures/.icon.png"
-kdialog --title "Congratulations $USER" --passivepopup "$USER you hav been added to our Group in space " 5 &
+if command -v kdialog >/dev/null 2>&1; then
+	kdialog --title "Congratulations $USER" --passivepopup "$USER you hav been added to our Group in space " 5 &
+fi

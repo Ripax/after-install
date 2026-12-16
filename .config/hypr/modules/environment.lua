@@ -1,5 +1,16 @@
 -- Environment variables and startup behavior.
 
+local home = os.getenv("HOME")
+local path = os.getenv("PATH") or ""
+if home and home ~= "" then
+    for _, directory in ipairs({ home .. "/tools/bin", home .. "/tools/bash/bin" }) do
+        if not (":" .. path .. ":"):find(":" .. directory .. ":", 1, true) then
+            path = path == "" and directory or path .. ":" .. directory
+        end
+    end
+    hl.env("PATH", path)
+end
+
 -- Hyprcursor (Native Wayland / Hyprland)
 hl.env("HYPRCURSOR_THEME", "Qogir-cursors")
 hl.env("HYPRCURSOR_SIZE", "24")

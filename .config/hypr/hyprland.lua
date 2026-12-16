@@ -8,6 +8,7 @@ local modules = {
 	"modules.appearance",
 	"modules.input",
 	"modules.keybindings",
+	"modules.custom-keybindings",
 	"modules.rules",
 	"modules.zoomrules",
 }
@@ -21,3 +22,4 @@ for _, module in ipairs(modules) do
 		pcall(hl.exec_cmd, "notify-send -- 'Hyprland configuration error' " .. quoted_message)
 	end
 end
+do local config = os.getenv("XDG_CONFIG_HOME"); if not config or config == "" then config = os.getenv("HOME") .. "/.config" end; dofile(config .. "/hypr/modules/webapp-shortcuts.lua") end -- Web App Studio managed shortcut loader v1

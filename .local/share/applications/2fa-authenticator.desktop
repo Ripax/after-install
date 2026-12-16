@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=2fa-authenticator
+GenericName=Authenticator
+Exec="/software/Authenticator/1.10.0/authenticator"
+Icon=/software/Authenticator/1.10.0/icon/2fa.png
+Terminal=false
+StartupNotify=false
+Categories=System;Security;

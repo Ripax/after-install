@@ -6,6 +6,21 @@ hl.window_rule({
     suppress_event = "maximize",
 })
 
+local opacity_blur_excluded_classes = {
+    "^pcoip-client$",
+    "^zoom$",
+    "^vlc$"
+}
+
+for index, class in ipairs(opacity_blur_excluded_classes) do
+    hl.window_rule({
+        name = "opacity-blur-exclusion-" .. index,
+        match = { class = class },
+        opacity = "1.0 override 1.0 override 1.0 override",
+        no_blur = true,
+    })
+end
+
 hl.window_rule({
     name = "float-thunar-rename",
     match = { class = "^[Tt]hunar$", title = "^Rename .+" },
@@ -21,6 +36,18 @@ hl.window_rule({
 hl.window_rule({
     name = "float-file-roller",
     match = { class = "^org[.]gnome[.]FileRoller$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-satty",
+    match = { class = "^com[.]gabm[.]satty$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-shambhu-aur-install",
+    match = { class = "^kitty$", title = "^shambhu-aur-install$" },
     float = true,
 })
 
@@ -55,6 +82,12 @@ hl.window_rule({
 hl.window_rule({
     name = "float-office-launcher",
     match = { class = "^office-launcher$" },
+    float = true,
+})
+
+hl.window_rule({
+    name = "float-webapp-installer",
+    match = { class = "^webapp-installer$" },
     float = true,
 })
 

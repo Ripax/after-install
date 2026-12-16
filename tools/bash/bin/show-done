@@ -1,0 +1,15 @@
+#!/bin/bash
+
+# shambhu:summary=Display a "Done!" spinner until a keypress or timeout.
+
+if [[ ${1:-} == --timeout ]]; then
+	if [[ ! ${2:-} =~ ^[0-9]+$ || $# -ne 2 ]]; then
+		printf 'Usage: %s [--timeout seconds]\n' "${0##*/}" >&2
+		exit 1
+	fi
+	echo
+	gum spin --spinner "globe" --title "Done! Closing in $2 seconds..." -- sleep "$2"
+else
+	echo
+	gum spin --spinner "globe" --title "Done! Press any key to close..." -- bash -c 'read -n 1 -s'
+fi

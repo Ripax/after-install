@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Name=Zoom workspace
+Comment=Zoom
+Exec=/usr/bin/zoom %u
+Terminal=false
+Type=Application
+Icon=/usr/share/pixmaps/Zoom.png
+StartupNotify=true

@@ -15,7 +15,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-notifications"
+    WlrLayershell.namespace: "qs-notifications"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
@@ -36,6 +36,9 @@ PanelWindow {
         return out
     }
     readonly property int unreadCount: pending.length
+    readonly property bool countAvailable: notificationBackend.kind === "swaync"
+        || (notificationBackend.kind === "mako" && cacheLoaded)
+    readonly property bool detailsAvailable: notificationBackend.kind === "mako" && cacheLoaded
     // scrollable list height cap, clamped to the monitor
     readonly property int listCap: Math.max(120, Math.min(420, notifPanel.height - 220))
 

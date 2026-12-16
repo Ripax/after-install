@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -11,30 +10,19 @@ PanelWindow {
 
     required property var variantHost
     readonly property var theme: variantHost.activeItem ? variantHost.activeItem.settingsTheme : null
-    readonly property bool v2: variantHost.runningVariant === "v2"
     property int page: 0
     readonly property string themeGenerator: Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py"
-    readonly property string generatedThemes: Quickshell.env("HOME") + "/.config/omarchy/themes"
-    property string wallpaperPath: ""
-    property string generationMode: "dark"
-    property var previews: []
-    property var selectedPreview: null
-    property string previewMessage: ""
-    property bool previewError: false
+    readonly property string generatedThemes: Quickshell.env("HOME") + "/.config/quickshell/themes"
     property string batchMessage: ""
     property bool batchError: false
     property bool batchPending: false
-    property bool listPending: false
     property bool awaitingWallpaperSources: false
-    readonly property bool themeBusy: generateProcess.running || listProcess.running || applyProcess.running
+    property var windowSettingsSavingValue: null
+    readonly property string windowSettingsHelper: Quickshell.env("HOME") + "/.config/quickshell/services/window-settings.py"
 
-    function reloadPreviews() {
-        if (listProcess.running) listPending = true
-        else listProcess.running = true
-    }
     function generateMissing() {
         if (!theme) return
-        if (!theme.omarchyCurrentRootResolved || batchProcess.running) {
+        if (batchProcess.running) {
             batchPending = true
             return
         }
@@ -42,38 +30,10 @@ PanelWindow {
         batchError = false
         batchMessage = "Checking wallpaper themes..."
         batchProcess.command = ["python3", themeGenerator, "generate-missing",
-                                theme.omarchyCurrentRoot + "/theme", generatedThemes]
+                                theme.themeRoot, generatedThemes]
                                 .concat(theme.wallpaperSourcePaths)
-                                .concat(["--mode", generationMode, "--fallback-template",
-                                         Quickshell.env("HOME") + "/.config/aether/theme"])
+                                .concat(["--mode", "dark"])
         batchProcess.running = true
-    }
-    function selectPreview(name) {
-        for (let index = 0; index < previews.length; index++) {
-            if (previews[index].name === name) {
-                selectedPreview = previews[index]
-                return
-            }
-        }
-        selectedPreview = previews.length ? previews[0] : null
-    }
-    function generatePreview() {
-        if (themeBusy || !theme || !wallpaperPath) return
-        previewError = false
-        previewMessage = "Generating preview..."
-        generateProcess.command = ["python3", themeGenerator, "generate", wallpaperPath,
-                                   theme.omarchyCurrentRoot + "/theme", generatedThemes,
-                                   "--mode", generationMode, "--fallback-template",
-                                   Quickshell.env("HOME") + "/.config/aether/theme"]
-        generateProcess.running = true
-    }
-    function applyPreview() {
-        if (themeBusy || !theme || !selectedPreview) return
-        previewError = false
-        previewMessage = "Applying theme..."
-        applyProcess.command = ["python3", themeGenerator, "apply", selectedPreview.name,
-                                generatedThemes, theme.omarchyInstallRoot]
-        applyProcess.running = true
     }
 
     function open() {
@@ -82,8 +42,11 @@ PanelWindow {
         theme.barUnlocked = false
         if (!theme.activateFocusedPopupScreen()) return
         visible = true
+        if (!windowSettingsController.loaded && !windowSettingsProcess.running) {
+            windowSettingsProcess.command = ["python3", windowSettingsHelper, "load"]
+            windowSettingsProcess.running = true
+        }
         awaitingWallpaperSources = !theme.currentThemeName
-        reloadPreviews()
         generateMissing()
     }
     function close() { visible = false; awaitingWallpaperSources = false }
@@ -91,6 +54,20 @@ PanelWindow {
     function openPicker(mode) {
         close()
         theme.ipcOpenPicker(mode)
+    }
+    function lockOutputOptions() {
+        var options = [{label: "Automatic", value: ""}]
+        var found = false
+        for (let index = 0; index < Quickshell.screens.length; index++) {
+            let output = Quickshell.screens[index]
+            if (!output.name || output.width <= 0 || output.height <= 0
+                    || !/^[A-Za-z0-9_.-]+$/.test(output.name)) continue
+            options.push({label: output.name, value: output.name})
+            if (output.name === theme.lockOutput) found = true
+        }
+        if (theme.lockOutput && !found)
+            options.push({label: theme.lockOutput + " (disconnected)", value: theme.lockOutput})
+        return options
     }
 
     screen: theme ? theme.activePopupScreen : null
@@ -102,22 +79,41 @@ PanelWindow {
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     visible: false
 
-    FileDialog {
-        id: wallpaperDialog
-        title: "Choose wallpaper"
-        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)", "All files (*)"]
-        onAccepted: {
-            var value = String(selectedFile)
-            if (value.indexOf("file://") === 0) {
-                panel.wallpaperPath = decodeURIComponent(value.substring(7))
-                panel.previewMessage = ""
-            } else {
-                panel.previewError = true
-                panel.previewMessage = "Choose a local image file."
+    WindowSettingsController {
+        id: windowSettingsController
+        onSaveRequested: function(value) {
+            panel.windowSettingsSavingValue = value
+            windowSettingsProcess.command = ["python3", panel.windowSettingsHelper, "save", JSON.stringify(value)]
+            windowSettingsProcess.running = true
+        }
+    }
+    Process {
+        id: windowSettingsProcess
+        stdout: StdioCollector { id: windowSettingsOutput; waitForEnd: true }
+        stderr: StdioCollector { id: windowSettingsErrors; waitForEnd: true }
+        onExited: function(code, exitStatus) {
+            const saving = command[2] === "save"
+            const errorMessage = code !== 0 || exitStatus !== 0
+                ? (windowSettingsErrors.text.trim() || (saving ? "Could not save window settings." : "Could not load window settings."))
+                : ""
+            if (saving) {
+                const value = panel.windowSettingsSavingValue
+                Qt.callLater(function() { windowSettingsController.complete(value, errorMessage) })
+                return
+            }
+            if (errorMessage) {
+                windowSettingsController.failed = true
+                windowSettingsController.message = errorMessage
+                return
+            }
+            try {
+                windowSettingsController.initialize(JSON.parse(windowSettingsOutput.text))
+            } catch (error) {
+                windowSettingsController.failed = true
+                windowSettingsController.message = "Could not read window settings."
             }
         }
     }
-
     Process {
         id: batchProcess
         stdout: StdioCollector { id: batchOutput; waitForEnd: true }
@@ -134,106 +130,16 @@ PanelWindow {
                 panel.batchMessage = "Wallpaper theme generation failed: " + (batchErrorOutput.text.trim() || "Could not read the result.")
             }
             Qt.callLater(function() {
-                panel.reloadPreviews()
                 if (panel.batchPending) panel.generateMissing()
             })
         }
     }
-    Process {
-        id: generateProcess
-        stdout: StdioCollector { id: generateOutput; waitForEnd: true }
-        stderr: StdioCollector { id: generateError; waitForEnd: true }
-        onExited: function(code) {
-            if (code !== 0) {
-                panel.previewError = true
-                panel.previewMessage = generateError.text.trim() || "Theme generation failed."
-                return
-            }
-            try {
-                panel.selectedPreview = JSON.parse(generateOutput.text)
-                panel.previewError = false
-                panel.previewMessage = "Preview saved. Apply when ready."
-                panel.reloadPreviews()
-            } catch (error) {
-                panel.previewError = true
-                panel.previewMessage = "Could not read the generated preview."
-            }
-        }
-    }
-    Process {
-        id: currentWallpaperProcess
-        command: ["bash", "-c", "if [ -f \"$1\" ]; then readlink -f \"$1\"; elif command -v awww >/dev/null 2>&1; then awww query; fi", "wallpaper", panel.theme ? panel.theme.currentBackgroundPath : ""]
-        stdout: StdioCollector { id: currentWallpaperOutput; waitForEnd: true }
-        onExited: function(code) {
-            let value = currentWallpaperOutput.text.trim()
-            let marker = "currently displaying: image: "
-            if (value.indexOf(marker) >= 0) {
-                let rows = value.split("\n")
-                let screenName = panel.theme && panel.theme.activePopupScreen ? panel.theme.activePopupScreen.name : ""
-                let selected = ""
-                for (let index = 0; index < rows.length; index++) {
-                    let position = rows[index].indexOf(marker)
-                    if (position < 0) continue
-                    let path = rows[index].substring(position + marker.length).trim()
-                    if (!selected || (screenName && rows[index].indexOf(screenName + ":") >= 0)) selected = path
-                    if (screenName && rows[index].indexOf(screenName + ":") >= 0) break
-                }
-                value = selected
-            }
-            if (code === 0 && value.indexOf("/") === 0) {
-                panel.wallpaperPath = value
-                panel.previewMessage = ""
-            } else {
-                panel.previewError = true
-                panel.previewMessage = "Could not determine the current wallpaper."
-            }
-        }
-    }
-    Process {
-        id: listProcess
-        command: ["python3", panel.themeGenerator, "list", panel.generatedThemes]
-        stdout: StdioCollector { id: listOutput; waitForEnd: true }
-        stderr: StdioCollector { id: listError; waitForEnd: true }
-        onExited: function(code) {
-            if (code !== 0) {
-                panel.previewError = true
-                panel.previewMessage = listError.text.trim() || "Could not load saved previews."
-            } else {
-                try {
-                    let previous = panel.selectedPreview ? panel.selectedPreview.name : ""
-                    panel.previews = JSON.parse(listOutput.text)
-                    panel.selectPreview(previous)
-                } catch (error) {
-                    panel.previewError = true
-                    panel.previewMessage = "Could not read saved previews."
-                }
-            }
-            if (panel.listPending) {
-                panel.listPending = false
-                Qt.callLater(panel.reloadPreviews)
-            }
-        }
-    }
-    Process {
-        id: applyProcess
-        stdout: StdioCollector { id: applyOutput; waitForEnd: true }
-        stderr: StdioCollector { id: applyError; waitForEnd: true }
-        onExited: function(code) {
-            panel.previewError = code !== 0
-            panel.previewMessage = code === 0 ? "Theme applied." : "Application failed and may be partially applied. " + (applyError.text.trim() || "Check Omarchy's configuration.")
-            if (code === 0 && panel.theme) panel.theme.ipcApplyTheme(applyOutput.text)
-        }
-    }
-
     Connections {
         target: panel.variantHost
         function onPhaseChanged() { if (!panel.variantHost.ready) panel.close() }
     }
     Connections {
         target: panel.theme
-        function onOmarchyCurrentRootResolvedChanged() {
-            if (panel.batchPending && panel.theme.omarchyCurrentRootResolved) panel.generateMissing()
-        }
         function onWallpaperSourcePathsChanged() {
             if (panel.visible && panel.awaitingWallpaperSources && panel.theme.currentThemeName) {
                 panel.awaitingWallpaperSources = false
@@ -251,7 +157,7 @@ PanelWindow {
     Rectangle {
         anchors.fill: parent
         color: "#80000000"
-        MouseArea { anchors.fill: parent; onClicked: panel.close() }
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     }
 
     Loader {
@@ -267,14 +173,19 @@ PanelWindow {
 
         Rectangle {
             id: surface
+            objectName: "settingsSurface"
             color: Qt.rgba(panel.theme.paper.r, panel.theme.paper.g, panel.theme.paper.b, 0.98)
             border.color: panel.theme.pillBorder
             border.width: 1
             radius: 8
             clip: true
             focus: true
-            Keys.onEscapePressed: panel.close()
             Component.onCompleted: forceActiveFocus()
+
+            Shortcut {
+                sequence: "Escape"
+                onActivated: panel.close()
+            }
 
             component ActionButton: Button {
                 id: action
@@ -396,6 +307,7 @@ PanelWindow {
                 }
                 Slider {
                     id: opacitySlider
+                    objectName: "opacity-" + opacityControl.setting
                     Layout.fillWidth: true
                     from: opacityControl.minimum; to: 1; stepSize: 0.01
                     value: panel.theme[opacityControl.setting]
@@ -405,13 +317,39 @@ PanelWindow {
                 }
             }
 
+            Component {
+                id: settingFieldComponent
+
+                ColumnLayout {
+                    id: fieldControl
+                    required property var modelData
+                    Layout.fillWidth: true
+                    SectionLabel { text: fieldControl.modelData.label }
+                    TextField {
+                        Layout.fillWidth: true
+                        text: panel.theme[fieldControl.modelData.setting]
+                        placeholderText: fieldControl.modelData.hint
+                        color: panel.theme.ink
+                        placeholderTextColor: panel.theme.sumi
+                        font.family: panel.theme.mono
+                        font.pixelSize: 11
+                        selectByMouse: true
+                        Accessible.name: fieldControl.modelData.label
+                        onEditingFinished: panel.theme[fieldControl.modelData.setting] = text.trim()
+                    }
+                }
+            }
+
             RowLayout {
                 anchors.fill: parent
                 spacing: 0
 
                 Rectangle {
+                    objectName: "settingsNavigation"
                     Layout.fillHeight: true
-                    Layout.preferredWidth: surface.width < 600 ? 112 : 190
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: surface.width < 600 ? Math.min(112, Math.max(0, surface.width - 100)) : 190
+                    clip: true
                     color: Qt.rgba(panel.theme.ink.r, panel.theme.ink.g, panel.theme.ink.b, 0.05)
                     ColumnLayout {
                         anchors.fill: parent
@@ -424,7 +362,7 @@ PanelWindow {
                             Layout.topMargin: 10; Layout.bottomMargin: 18
                         }
                         Repeater {
-                            model: ["Bar", "Appearance", "Widgets", "Desktop"]
+                            model: ["Bar", "Appearance", "Widgets", "Desktop", "Lock screen", "Windows"]
                             delegate: ActionButton {
                                 required property string modelData
                                 required property int index
@@ -436,7 +374,7 @@ PanelWindow {
                         }
                         Item { Layout.fillHeight: true }
                         Text {
-                            text: panel.v2 ? "Bar V2" : "Bar V1"
+                            text: "Bar"
                             color: panel.theme.sumi
                             font.family: panel.theme.mono; font.pixelSize: 10
                         }
@@ -446,36 +384,70 @@ PanelWindow {
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumWidth: 0
 
-                    ActionButton {
-                        id: closeButton
-                        anchors.top: parent.top; anchors.right: parent.right
-                        anchors.margins: 14
-                        width: 34; implicitWidth: 34
-                        text: "\u00d7"
-                        Accessible.name: "Close settings"
-                        onClicked: panel.close()
-                        z: 2
+                    RowLayout {
+                        id: header
+                        objectName: "settingsHeader"
+                        anchors.top: parent.top
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.topMargin: 14
+                        anchors.leftMargin: Math.min(24, Math.max(0, (parent.width - 34) / 2))
+                        anchors.rightMargin: anchors.leftMargin
+                        height: 34
+                        spacing: 8
+
+                        Heading {
+                            objectName: "settingsHeading"
+                            text: ["Bar", "Appearance", "Widgets", "Desktop", "Lock screen", "Windows"][panel.page]
+                            Layout.minimumWidth: 0
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                        }
+                        ActionButton {
+                            id: closeButton
+                            objectName: "settingsClose"
+                            Layout.preferredWidth: 34
+                            Layout.minimumWidth: 34
+                            implicitWidth: 34
+                            text: "\u00d7"
+                            Accessible.name: "Close settings"
+                            onClicked: panel.close()
+                        }
                     }
 
                     ScrollView {
-                        anchors.fill: parent
+                        objectName: "settingsScroll"
+                        anchors.top: header.bottom
+                        anchors.left: parent.left; anchors.right: parent.right
                         anchors.leftMargin: 24; anchors.rightMargin: 24
-                        anchors.topMargin: 24; anchors.bottomMargin: 20
+                        anchors.topMargin: 10
+                        height: Math.max(0, parent.height - y - 20)
                         clip: true
                         contentWidth: availableWidth
+                        ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                         ColumnLayout {
                             width: parent.width
                             spacing: 10
 
-                            Heading { text: ["Bar", "Appearance", "Widgets", "Desktop"][panel.page]; Layout.rightMargin: 42 }
                             Text {
                                 visible: panel.batchMessage !== ""
                                 text: panel.batchMessage
                                 color: panel.batchError ? panel.theme.seal : panel.theme.sumiHi
                                 font.family: panel.theme.mono; font.pixelSize: 11
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
+                            }
+
+                            WindowSettings {
+                                visible: panel.page === 5
+                                theme: panel.theme
+                                settingsData: windowSettingsController.draft
+                                message: windowSettingsController.message
+                                failed: windowSettingsController.failed
+                                onEdited: function(value) { windowSettingsController.update(value) }
+                                Layout.fillWidth: true
                             }
 
                             ColumnLayout {
@@ -486,14 +458,6 @@ PanelWindow {
                                     label: "Position"; setting: "barPosition"
                                     options: [{label: "Top", value: "top"}, {label: "Bottom", value: "bottom"}]
                                 }
-                                Loader {
-                                    Layout.fillWidth: true
-                                    active: panel.v2
-                                    sourceComponent: Choice {
-                                        label: "Bar shape"; setting: "barShellStyle"
-                                        options: [{label: "Full", value: "full"}, {label: "Fit", value: "fit"}, {label: "Dock", value: "dock"}, {label: "Notch", value: "notch"}]
-                                    }
-                                }
                                 SectionLabel { text: "Arrangement" }
                                 Flow {
                                     Layout.fillWidth: true; spacing: 6
@@ -502,8 +466,8 @@ PanelWindow {
                                         onClicked: { panel.close(); panel.theme.barUnlocked = true }
                                     }
                                     ActionButton { text: "Default layout"; onClicked: panel.theme.fnDefaultLayout() }
-                                    ActionButton { visible: !panel.v2; text: "Split all"; onClicked: panel.theme.fnSplitAll() }
-                                    ActionButton { visible: !panel.v2; text: "Merge all"; onClicked: panel.theme.fnMergeAll() }
+                                    ActionButton { text: "Split all"; onClicked: panel.theme.fnSplitAll() }
+                                    ActionButton { text: "Merge all"; onClicked: panel.theme.fnMergeAll() }
                                 }
                                 Choice {
                                     label: "Workspaces"; setting: "workspaceMode"
@@ -511,9 +475,7 @@ PanelWindow {
                                 }
                                 Choice {
                                     label: "Workspace style"; setting: "workspaceStyle"
-                                    options: panel.v2
-                                        ? [{label: "Default", value: "default"}, {label: "Numbers", value: "numbers"}, {label: "Apps", value: "magic"}, {label: "Kanji", value: "kanji"}, {label: "Frame", value: "rings"}, {label: "Aurora", value: "aurora"}]
-                                        : [{label: "Default", value: "default"}, {label: "Numbers", value: "numbers"}, {label: "Apps", value: "magic"}]
+                                    options: [{label: "Default", value: "default"}, {label: "Numbers", value: "numbers"}, {label: "Apps", value: "magic"}]
                                 }
                             }
 
@@ -523,9 +485,9 @@ PanelWindow {
                                 spacing: 10
                                 SectionLabel { text: "Opacity" }
                                 OpacityControl { label: "Bar and panels"; setting: "barOpacity"; minimum: 0.1 }
-                                OpacityControl { visible: !panel.v2; label: "Widget pills"; setting: "pillOpacity" }
+                                OpacityControl { label: "Widget pills"; setting: "pillOpacity" }
                                 Repeater {
-                                    model: panel.v2 ? [] : [{label: "Frosted bar", setting: "styleFrost"}]
+                                    model: [{label: "Frosted bar", setting: "styleFrost"}]
                                     delegate: Toggle {
                                         required property var modelData
                                         text: modelData.label; setting: modelData.setting
@@ -538,9 +500,7 @@ PanelWindow {
                                     wrapMode: Text.Wrap
                                 }
                                 Repeater {
-                                    model: panel.v2
-                                        ? [{label: "Bar border", setting: "barBorderEnabled"}, {label: "Panel and tooltip borders", setting: "panelTooltipBorderEnabled"}]
-                                        : [{label: "Borders", setting: "styleBorder"}, {label: "Shadows", setting: "styleShadow"}, {label: "Small corners", setting: "styleRadiusSmall"}]
+                                    model: [{label: "Borders", setting: "styleBorder"}, {label: "Shadows", setting: "styleShadow"}, {label: "Small corners", setting: "styleRadiusSmall"}]
                                     delegate: Toggle {
                                         required property var modelData
                                         text: modelData.label; setting: modelData.setting
@@ -584,15 +544,6 @@ PanelWindow {
                                 Toggle { text: "Power profile"; setting: "modPower" }
                                 Toggle { text: "Status"; setting: "modStatus" }
                                 Toggle { text: "Quick tools"; setting: "modQuick" }
-                                Repeater {
-                                    model: panel.v2
-                                        ? [{label: "GPU", setting: "modGpu"}, {label: "CPU temperature", setting: "modCpuTemperature"}, {label: "Storage", setting: "modStorage"}]
-                                        : []
-                                    delegate: Toggle {
-                                        required property var modelData
-                                        text: modelData.label; setting: modelData.setting
-                                    }
-                                }
                             }
 
                             ColumnLayout {
@@ -610,94 +561,6 @@ PanelWindow {
                                     ActionButton { text: "Choose theme"; onClicked: panel.openPicker("theme") }
                                     ActionButton { text: "Choose wallpaper"; onClicked: panel.openPicker("wallpaper") }
                                 }
-                                SectionLabel { text: "Generate wallpaper theme" }
-                                Flow {
-                                    Layout.fillWidth: true; spacing: 6
-                                    ActionButton {
-                                        text: "Browse image"
-                                        enabled: !panel.themeBusy
-                                        onClicked: wallpaperDialog.open()
-                                    }
-                                    ActionButton {
-                                        text: "Current wallpaper"
-                                        enabled: !panel.themeBusy && !currentWallpaperProcess.running
-                                        onClicked: currentWallpaperProcess.running = true
-                                    }
-                                    ActionButton {
-                                        text: "Dark"; selected: panel.generationMode === "dark"
-                                        enabled: !panel.themeBusy
-                                        onClicked: panel.generationMode = "dark"
-                                    }
-                                    ActionButton {
-                                        text: "Light"; selected: panel.generationMode === "light"
-                                        enabled: !panel.themeBusy
-                                        onClicked: panel.generationMode = "light"
-                                    }
-                                    ActionButton {
-                                        text: "Generate preview"
-                                        enabled: !panel.themeBusy && panel.wallpaperPath !== ""
-                                        onClicked: panel.generatePreview()
-                                    }
-                                }
-                                TextField {
-                                    Layout.fillWidth: true
-                                    enabled: !panel.themeBusy
-                                    text: panel.wallpaperPath
-                                    placeholderText: "Wallpaper path"
-                                    Accessible.name: "Wallpaper path"
-                                    font.family: panel.theme.mono; font.pixelSize: 11
-                                    onTextEdited: { panel.wallpaperPath = text; panel.previewMessage = "" }
-                                }
-                                ComboBox {
-                                    visible: panel.previews.length > 0
-                                    enabled: !panel.themeBusy
-                                    Layout.fillWidth: true
-                                    model: panel.previews
-                                    textRole: "name"
-                                    currentIndex: {
-                                        for (let index = 0; index < panel.previews.length; index++)
-                                            if (panel.selectedPreview && panel.previews[index].name === panel.selectedPreview.name) return index
-                                        return -1
-                                    }
-                                    onActivated: function(index) { panel.selectedPreview = panel.previews[index] }
-                                    Accessible.name: "Saved generated themes"
-                                }
-                                Image {
-                                    visible: panel.selectedPreview !== null
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: visible ? 150 : 0
-                                    source: panel.selectedPreview ? "file://" + panel.selectedPreview.wallpaper.split("/").map(encodeURIComponent).join("/") : ""
-                                    fillMode: Image.PreserveAspectFit
-                                    asynchronous: true
-                                    sourceSize.width: 600; sourceSize.height: 300
-                                }
-                                Flow {
-                                    visible: panel.selectedPreview !== null
-                                    Layout.fillWidth: true; spacing: 4
-                                    Repeater {
-                                        model: panel.selectedPreview ? panel.selectedPreview.colors : []
-                                        delegate: Rectangle {
-                                            required property string modelData
-                                            width: 25; height: 25; radius: 3
-                                            color: modelData
-                                            border.color: panel.theme.sep; border.width: 1
-                                            Accessible.name: modelData
-                                        }
-                                    }
-                                }
-                                ActionButton {
-                                    visible: panel.selectedPreview !== null
-                                    text: "Apply generated theme"
-                                    enabled: !panel.themeBusy
-                                    onClicked: panel.applyPreview()
-                                }
-                                Text {
-                                    visible: panel.previewMessage !== ""
-                                    text: panel.previewMessage
-                                    color: panel.previewError ? panel.theme.seal : panel.theme.sumiHi
-                                    font.family: panel.theme.mono; font.pixelSize: 11
-                                    Layout.fillWidth: true; wrapMode: Text.Wrap
-                                }
                                 Choice {
                                     label: "Picker style"; setting: "pickerStyle"
                                     options: [{label: "Tanzaku", value: "tanzaku"}, {label: "Hearthstone", value: "hearthstone"}, {label: "Carousel", value: "carousel"}]
@@ -705,6 +568,76 @@ PanelWindow {
                                 SectionLabel { text: "Formats" }
                                 Toggle { text: "12-hour clock"; setting: "clock12h" }
                                 Toggle { text: "Imperial weather units"; setting: "weatherImperial" }
+                            }
+                            ColumnLayout {
+                                visible: panel.page === 4
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Choice {
+                                    label: "Authentication screen"; setting: "lockOutput"
+                                    options: panel.lockOutputOptions()
+                                }
+                                Choice {
+                                    label: "Secondary screens"; setting: "lockSecondaryMode"
+                                    options: [{label: "Photo", value: 0}, {label: "Widgets", value: 1}, {label: "Black", value: 2}]
+                                }
+                                ColumnLayout {
+                                    visible: panel.theme.lockSecondaryMode === 0
+                                    Layout.fillWidth: true
+                                    Repeater {
+                                        model: [{label: "Photo directory", setting: "lockPhotoDirectory", hint: "~/Pictures/wallpapers"}]
+                                        delegate: settingFieldComponent
+                                    }
+                                    SectionLabel { text: "Photo change interval (seconds)" }
+                                    SpinBox {
+                                        from: 5; to: 86400; stepSize: 5; editable: true
+                                        value: panel.theme.lockPhotoInterval
+                                        Accessible.name: "Photo change interval in seconds"
+                                        onValueModified: panel.theme.lockPhotoInterval = value
+                                    }
+                                }
+                                ColumnLayout {
+                                    visible: panel.theme.lockSecondaryMode === 1
+                                    Layout.fillWidth: true
+                                    SectionLabel { text: "Secondary widgets and read-only panels" }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "Selected panels are visible while locked. Weather can reveal your location and Player can reveal media details. Open notifications reveal their contents to anyone viewing the screen."
+                                        color: panel.theme.sumi; font.family: panel.theme.mono; font.pixelSize: 10
+                                        wrapMode: Text.Wrap
+                                    }
+                                    OpacityControl { label: "Panel background opacity"; setting: "lockPanelOpacity" }
+                                    OpacityControl { label: "Wallpaper blur behind panels"; setting: "lockPanelBlur" }
+                                    ActionButton {
+                                        objectName: "transparent-lock-panels"
+                                        text: "Transparent panels"
+                                        enabled: panel.theme.lockPanelOpacity !== 0 || panel.theme.lockPanelBlur !== 0
+                                        onClicked: {
+                                            panel.theme.lockPanelOpacity = 0
+                                            panel.theme.lockPanelBlur = 0
+                                        }
+                                    }
+                                    LockLayoutEditor { theme: panel.theme; kind: "widgets"; Layout.fillWidth: true }
+                                    Choice {
+                                        label: "Notification privacy"; setting: "lockNotificationMode"
+                                        options: [{label: "Privacy", value: "privacy"}, {label: "Open", value: "open"}]
+                                    }
+                                    Repeater {
+                                        model: [
+                                            {label: "News RSS or Atom URL", setting: "lockNewsUrl", hint: "BBC News (default)"},
+                                            {label: "Gold API URL", setting: "lockGoldUrl", hint: "Gold API XAU/USD (default)"},
+                                            {label: "Stock chart API URL", setting: "lockStockUrl", hint: "Yahoo Finance S&P 500 (default)"}
+                                        ]
+                                        delegate: settingFieldComponent
+                                    }
+                                }
+                                SectionLabel { text: "Wallpaper and authentication appearance" }
+                                OpacityControl { label: "Wallpaper blur (all screens)"; setting: "lockBlur" }
+                                OpacityControl { label: "Wallpaper dimming (all screens)"; setting: "lockDim" }
+                                Toggle { text: "Show avatar"; setting: "lockShowAvatar" }
+                                Toggle { text: "12-hour clock"; setting: "lockClock12h" }
+                                SectionLabel { text: "Authentication layout" }
+                                LockLayoutEditor { theme: panel.theme; kind: "auth"; Layout.fillWidth: true }
                             }
                             Item { Layout.fillHeight: true }
                         }

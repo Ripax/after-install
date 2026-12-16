@@ -9,10 +9,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import "panels"
-// Compatibility bridge for already-installed integrated updaters whose smoke
-// wrapper loads this adapter directly. Register the lazy V2 bundle here as well
-// so Quickshell's virtual filesystem scanner can resolve its complete type graph.
-import "variants/V2" as V2Bundle
+import "app_launcher"
 
 Item {
     id: root
@@ -20,6 +17,9 @@ Item {
     required property var variantHost
     readonly property string variantId: "v1"
     readonly property alias settingsTheme: theme
+    readonly property alias weatherData: weatherPanel
+    readonly property alias notificationData: notificationPanel
+    property bool lockWeatherActive: false
     readonly property bool ready: lifecycleReady()
 
     width: 0
@@ -38,6 +38,32 @@ Item {
     function deactivationReady() { return !theme.anyPopupVisible }
     function layoutLock() { theme.barUnlocked = false }
     function layoutUnlock() { theme.barUnlocked = true }
+    function toggleControlPanel() { theme.controlVisible = !theme.controlVisible }
+    function toggleSystemMonitor() {
+        if (theme.cpuVisible) theme.cpuVisible = false
+        else if (theme.activateFocusedPopupScreen()) theme.cpuVisible = true
+    }
+    function toggleClockWidget() {
+        if (theme.calendarVisible) theme.calendarVisible = false
+        else if (theme.activateFocusedPopupScreen()) theme.openCalendar()
+    }
+    function togglePowerMenu() {
+        if (theme.powerMenuVisible) theme.powerMenuVisible = false
+        else if (theme.activateFocusedPopupScreen()) {
+            if (variantHost.settingsWindow) variantHost.settingsWindow.close()
+            AppLauncherState.hide()
+            theme.powerMenuVisible = true
+        }
+    }
+    function powerMenuIsOpen() { return theme.powerMenuVisible }
+    function closePowerMenu() { theme.powerMenuVisible = false }
+    Connections {
+        target: AppLauncherState
+        function onLauncherVisibleChanged() {
+            if (AppLauncherState.launcherVisible && theme.powerMenuVisible)
+                theme.powerMenuVisible = false
+        }
+    }
     function systemUpdateRefresh() { theme.archRefreshTick++ }
     function runReactor(kind, arg) { theme.reactorTest(kind, arg) }
     function applyTheme(payload) { theme.ipcApplyTheme(payload) }
@@ -257,15 +283,16 @@ Item {
     AiUsagePanel { root: theme }
     VolumePanel { root: theme }
     TrayPanel { root: theme }
-    NotificationPanel { root: theme }
+    NotificationPanel { id: notificationPanel; root: theme }
     NetworkPanel { root: theme }
     BluetoothPanel { root: theme }
     BatteryPanel { root: theme }
     BrightnessPanel { root: theme }
     MprisPanel { root: theme }
-    WeatherPanel { root: theme }
+    WeatherPanel { id: weatherPanel; root: theme; lockWeatherActive: root.lockWeatherActive }
     WorkspacePanel { root: theme }
     ControlPanel { root: theme }
+    PowerMenu { root: theme }
     TrayMenu { root: theme }
 
     // Picker variants: only the selected pickerStyle is instantiated.

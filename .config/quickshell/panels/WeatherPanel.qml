@@ -14,7 +14,7 @@ PanelWindow {
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.namespace: "omarchy-weather"
+    WlrLayershell.namespace: "qs-weather"
 
     readonly property int barBottom: 35
     readonly property int gap: 8
@@ -27,6 +27,9 @@ PanelWindow {
     property string wind: ""
     property var    forecastDays: []
     property bool   refreshing: false
+    property bool lockWeatherActive: false
+    property bool reportLoaded: false
+    property bool reportUnavailable: false
     readonly property url weatherScriptUrl: Qt.resolvedUrl("../services/weather-report.py")
     readonly property string weatherScript: decodeURIComponent(String(weatherScriptUrl).replace(/^file:\/\//, ""))
 
@@ -342,15 +345,31 @@ PanelWindow {
             waitForEnd: true
             onStreamFinished: {
                 var txt = String(this.text || "").trim()
-                if (txt === "") return
+                if (txt === "") {
+                    wxPanel.reportUnavailable = true
+                    return
+                }
                 try {
-                    wxPanel.parseReport(txt)
+                    if (wxPanel.parseReport(txt)) {
+                        wxPanel.reportLoaded = true
+                        wxPanel.reportUnavailable = false
+                    } else {
+                        wxPanel.reportUnavailable = true
+                    }
                 } catch (e) {
-                    // Keep the last valid panel data on transient weather failures.
+                    wxPanel.reportUnavailable = true
                 }
             }
         }
         onExited: wxPanel.refreshing = false
+    }
+
+    Timer {
+        interval: 60000
+        running: wxPanel.lockWeatherActive
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: wxPanel.refresh()
     }
 
     onVisibleChanged: { if (visible && wxPanel.temp === "") wxPanel.refresh() }

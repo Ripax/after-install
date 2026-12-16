@@ -4,8 +4,7 @@ const path = require("node:path")
 const vm = require("node:vm")
 
 const cases = [
-    { file: "Theme.qml", barOffset: 33, pillOffset: 34 },
-    { file: "variants/V2/Theme.qml", barOffset: 45 }
+    { file: "Theme.qml", barOffset: 33, pillOffset: 34 }
 ]
 
 for (const testCase of cases) {
@@ -21,7 +20,7 @@ for (const testCase of cases) {
         workspaceStyle: "default", barPosition: "top", styleBorder: true,
         modStatus: true, modQuick: true, modCpu: true, modVolume: true,
         modMpris: true, aiTool: "claude", styleFrost: false,
-        launcherLogoMode: "text", launcherLogoText: "omarchy", launcherLogoIcon: "omarchy",
+        launcherLogoMode: "text", launcherLogoText: "arch", launcherLogoIcon: "arch",
         archBadgePackages: true, archBadgeThemes: true, archBadgeShell: true,
         compactNetwork: false, compactBattery: false, compactBrightness: false,
         compactCpu: false, compactMemory: false, compactVolume: false,
@@ -30,7 +29,12 @@ for (const testCase of cases) {
         barSeps: [], iconOnlyGids: [], barTemperatureSource: "cpu",
         serializeWidgetColorStyles: () => "-", mprisBarStyle: "default",
         barShellStyle: "full", barBorderEnabled: true, panelTooltipBorderEnabled: true,
-        barOpacity: 0.73, pillOpacity: 0.26
+        barOpacity: 0.73, pillOpacity: 0.26,
+        lockOutput: "DP-3", lockSecondaryMode: 0, lockBlur: 0.8,
+        lockDim: 0.45, lockShowAvatar: true, lockClock12h: false,
+        lockPhotoDirectory: "~/Pictures/wallpapers", lockPhotoInterval: 30,
+        lockNewsUrl: "", lockGoldUrl: "", lockStockUrl: "", lockAuthLayout: [], lockWidgetLayout: [],
+        lockNotificationMode: "privacy", lockPanelOpacity: 0, lockPanelBlur: 0, lockWidgetLayoutMode: "manual"
     }
     const line = vm.runInNewContext(`${save[1]}\nline`, values)
     const parts = line.split(" ")

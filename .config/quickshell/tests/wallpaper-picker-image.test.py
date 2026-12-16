@@ -42,7 +42,7 @@ class WallpaperPickerImageTest(unittest.TestCase):
             original = directory / "wall #100% image.png"
             thumbnail = directory / "thumbnail.jpg"
             shutil.copyfile(ROOT / "assets/arch-header-linux.png", original)
-            for variant in ("panels", "variants/V2/panels"):
+            for variant in ("panels",):
                 for filename, delegate_id in cases:
                     with self.subTest(variant=variant, picker=filename):
                         if thumbnail.exists():
