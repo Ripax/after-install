@@ -133,6 +133,10 @@ PanelWindow {
             }
             panel.layoutSettled = false
             panel.filterText    = ""
+            if (mode === "theme") {
+                panel.imagesLoaded = false
+                panel.scanDone = false
+            }
             if (!imagesLoaded) {
                 panel.imageArray    = []
                 panel.selectedIndex = 0
@@ -176,9 +180,11 @@ PanelWindow {
                 if (mode !== panel.modeKey() || !root.imagePickerVisible || !panel.active) return
                 panel.currentImage = mode === "theme" ? this.text.trim() : Model.currentWallpaperForOutput(this.text, root.activePopupScreenName)
                 // instant: paint from the cached scan while we refresh live
-                cacheProc.requestMode = mode
-                cacheProc.command = ["cat", panel.scanCachePathFor(mode)]
-                cacheProc.running = false; cacheProc.running = true
+                if (mode !== "theme") {
+                    cacheProc.requestMode = mode
+                    cacheProc.command = ["cat", panel.scanCachePathFor(mode)]
+                    cacheProc.running = false; cacheProc.running = true
+                }
                 // live refresh — tee the output into the cache for next time
                 var cmd = panel.buildScanCmd(mode)
                 if (mode === "theme") cmd[2] = Model.preparePresetsCommand(Quickshell.env("HOME"), root) + "; " + cmd[2]
@@ -255,12 +261,14 @@ PanelWindow {
     Process {
         id: applyBgProc
         command: []
+        stdout: StdioCollector { id: applyBgOutput; waitForEnd: true }
         stderr: StdioCollector { id: applyBgError; waitForEnd: true }
         onExited: function(code) {
             if (code !== 0) {
                 panel.themeApplyError = applyBgError.text.trim() || "Wallpaper application failed."
                 return
             }
+            root.ipcApplyTheme(applyBgOutput.text)
             if (root.imagePickerVisible && panel.active && !panel.isThemeMode)
                 root.imagePickerVisible = false
         }
@@ -337,7 +345,7 @@ PanelWindow {
         if (mode !== panel.modeKey() || panel.loadedMode !== mode || !root.imagePickerVisible || !panel.active) return
         var t = String(text || "")
         if (fromCache && !t.trim()) return   // cache empty → wait for live scan; live empty → fall through to empty-state
-        if (fromCache && mode === "theme" && !Model.themeRowsInRoots(t, Quickshell.env("HOME"))) return
+        if (fromCache && mode === "theme") return
         if (fromCache && panel.scanHasOriginalThumbs(t)) return
         if (fromCache && panel.imagesLoaded) return          // live scan already won
         if (!fromCache && t.trim() === panel._lastScan.trim() && panel.imagesLoaded) {

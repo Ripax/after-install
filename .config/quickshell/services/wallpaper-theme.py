@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ SLOTS = {
 ANSI = ["00", "08", "0b", "0a", "0d", "0e", "0c", "05",
         "03", "08", "0b", "0a", "0d", "0e", "0c", "07"]
 SLOTS.update({"color%d" % index: value for index, value in enumerate(ANSI)})
+REQUIRED_COLORS = ["background", "foreground", "accent", *["color%d" % index for index in range(16)]]
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 PRESETS = {
     "qs-preset-ember": ["#241b20", "#352830", "#50404a", "#88737c", "#b9a5a9", "#f1ded6", "#f8e9de", "#fff4e8", "#ec8077", "#e69b68", "#e2bf79", "#a9b980", "#79b9aa", "#85aeca", "#bf96bc", "#ba8b73"],
@@ -48,6 +50,17 @@ def file_hash(path):
     return digest.hexdigest()
 
 
+def matugen_palette(wallpaper, mode, config):
+    result = subprocess.run(
+        ["matugen", "image", "--config", str(config), "--dry-run", "--json", "hex",
+         "--source-color-index", "0", "--mode", mode, str(wallpaper)],
+        check=True, capture_output=True, text=True,
+    )
+    data = json.loads(result.stdout)
+    return {key: data["base16"]["base" + key][mode]["color"]
+            for key in ["%02x" % number for number in range(16)]}
+
+
 def generate(wallpaper, template, themes, mode, palette=None, name=None):
     wallpaper = Path(wallpaper).expanduser().resolve(strict=True)
     template = Path(template).expanduser().resolve(strict=True)
@@ -62,14 +75,7 @@ def generate(wallpaper, template, themes, mode, palette=None, name=None):
         with tempfile.TemporaryDirectory(prefix="qs-matugen-") as temporary:
             config = Path(temporary) / "config.toml"
             config.write_text("[config]\n[templates]\n", encoding="utf-8")
-            result = subprocess.run(
-                ["matugen", "image", "--config", str(config), "--dry-run", "--json", "hex",
-                 "--source-color-index", "0", "--mode", mode, str(wallpaper)],
-                check=True, capture_output=True, text=True,
-            )
-        data = json.loads(result.stdout)
-        palette = {key: data["base16"]["base" + key][mode]["color"]
-                   for key in ["%02x" % number for number in range(16)]}
+            palette = matugen_palette(wallpaper, mode, config)
     if any(not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value)
            for value in palette.values()):
         raise ValueError("matugen returned an invalid palette")
@@ -118,10 +124,8 @@ def generate(wallpaper, template, themes, mode, palette=None, name=None):
                                      lambda match: match.group(1) + palette[slot] + match.group(2), updated)
                 updated = re.sub(r'(?m)^(\s*mode\s*=\s*")[^"\n]*(")',
                                  lambda match: match.group(1) + mode + match.group(2), updated)
-                if preset:
-                    missing = [key for key in ["background", "foreground", *["color%d" % index for index in range(1, 7)]]
-                               if key not in old_colors]
-                    updated = "".join('%s = "%s"\n' % (key, palette[SLOTS[key]]) for key in missing) + updated
+                missing = [key for key in REQUIRED_COLORS if key not in old_colors]
+                updated = "".join('%s = "%s"\n' % (key, palette[SLOTS[key]]) for key in missing) + updated
             if updated != original:
                 path.write_text(updated, encoding="utf-8")
         backgrounds = staging / "backgrounds"
@@ -232,7 +236,7 @@ def discover_wallpapers(roots):
                 yield image
 
 
-def generate_missing(wallpapers, template, themes, mode):
+def generate_missing(wallpapers, template, themes, mode, palette=None):
     themes = Path(themes).expanduser()
     themes.mkdir(parents=True, exist_ok=True)
     generated = 0
@@ -248,11 +252,17 @@ def generate_missing(wallpapers, template, themes, mode):
                     snapshot = Path(temporary) / ("wallpaper" + Path(wallpaper).suffix.lower())
                     shutil.copyfile(wallpaper, snapshot)
                     key = (mode, file_hash(snapshot))
-                    if key in existing:
+                    cached_colors = {}
+                    if key in existing and palette is not None:
+                        cached_colors = tomllib.loads((themes / existing[key]["name"] / "colors.toml").read_text(encoding="utf-8"))
+                    matches = palette is None or (all(name in cached_colors for name in REQUIRED_COLORS)
+                        and all(isinstance(cached_colors[name], str) and cached_colors[name].lower() == palette[slot].lower()
+                                for name, slot in SLOTS.items() if name in cached_colors))
+                    if key in existing and matches:
                         skipped += 1
                         previews.append(existing[key])
                         continue
-                    existing[key] = generate(snapshot, template, themes, mode)
+                    existing[key] = generate(snapshot, template, themes, mode, palette)
                     previews.append(existing[key])
                     generated += 1
             except (OSError, ValueError, KeyError, shutil.Error, subprocess.CalledProcessError) as error:
@@ -282,14 +292,181 @@ def aether_executable():
     return None
 
 
+def matugen_output_links(config):
+    settings = tomllib.loads(config.read_text(encoding="utf-8"))
+    templates = settings.get("templates", {})
+    if not isinstance(templates, dict):
+        raise ValueError("Invalid Matugen templates configuration")
+    links = []
+    seen = set()
+    home = Path.home().resolve()
+    for template in templates.values():
+        if not isinstance(template, dict) or not isinstance(template.get("output_path"), str):
+            raise ValueError("Invalid Matugen template output_path")
+        output_path = template["output_path"]
+        if (not output_path or "$" in output_path or ".." in Path(output_path).parts
+            or (output_path.startswith("~") and not output_path.startswith("~/"))):
+            raise ValueError("Unsupported Matugen template output_path: " + output_path)
+        output = Path(os.path.abspath(os.path.expanduser(output_path)))
+        if output in seen:
+            continue
+        seen.add(output)
+        if output.is_relative_to(home) and not output.parent.resolve().is_relative_to(home):
+            raise ValueError("Matugen output parent resolves outside home: " + str(output))
+        if output.is_symlink():
+            trusted = False
+            for relative in (Path(".config/kitty/htmldigger.conf"), Path(".config/hypr/colors.lua")):
+                if output != home / relative:
+                    continue
+                try:
+                    target = output.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    break
+                if not target.is_relative_to(home):
+                    break
+                for root in target.parents:
+                    if target == root / relative and (root / ".git").exists():
+                        try:
+                            info = target.stat()
+                            trusted = (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                                       and info.st_nlink == 1 and os.access(target, os.W_OK))
+                        except OSError:
+                            pass
+                        break
+            if not trusted:
+                links.append(output)
+        elif output.exists():
+            info = output.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or not os.access(output, os.W_OK):
+                raise ValueError("Matugen output is not a writable, user-owned regular file: " + str(output))
+    return links
+
+
+def detach_matugen_links(links):
+    backups = []
+    try:
+        for output in links:
+            backup = output.with_name(output.name + ".backup." + uuid.uuid4().hex)
+            os.link(output, backup, follow_symlinks=False)
+            try:
+                original_info = output.lstat()
+                backup_info = backup.lstat()
+                if (not stat.S_ISLNK(backup_info.st_mode)
+                        or (original_info.st_dev, original_info.st_ino) != (backup_info.st_dev, backup_info.st_ino)):
+                    raise ValueError("Matugen output changed during preparation: " + str(output))
+            except BaseException:
+                backup.unlink()
+                raise
+            backups.append((output, backup))
+            output.unlink()
+            descriptor = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            os.close(descriptor)
+    except BaseException:
+        restore_matugen_links(backups)
+        raise
+    return backups
+
+
+def restore_matugen_links(backups):
+    for output, backup in reversed(backups):
+        os.replace(backup, output)
+
+
+def apply_system_colors(colors):
+    config = Path.home() / ".config/matugen/config.toml"
+    if not config.is_file():
+        raise ValueError("Matugen system configuration is not installed: " + str(config))
+    keys = [
+        ("background", "bg", "color0"), ("lighter_bg", "background", "bg", "color0"),
+        ("selection", "selection_background", "background", "bg", "color0"),
+        ("muted", "color8", "foreground", "fg"), ("dark_fg", "foreground", "fg"),
+        ("foreground", "fg", "color7"), ("light_fg", "foreground", "fg", "color7"),
+        ("bright_fg", "color15", "foreground", "fg", "color7"),
+        ("color1", "red"), ("orange", "color3", "yellow"), ("color3", "yellow"),
+        ("color2", "green"), ("color6", "cyan"), ("color4", "blue", "accent"),
+        ("color5", "magenta"), ("brown", "orange", "color3", "yellow"),
+    ]
+    foreground = next((colors[key] for key in ("foreground", "fg", "color7")
+                       if isinstance(colors.get(key), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", colors[key])), None)
+    if foreground is None:
+        raise ValueError("Theme has no valid foreground color")
+    if not any(isinstance(colors.get(key), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", colors[key])
+               for key in ("background", "bg", "color0")):
+        raise ValueError("Theme has no valid background color")
+    palette = {}
+    for index, alternatives in enumerate(keys):
+        color = next((colors[key] for key in alternatives
+                      if isinstance(colors.get(key), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", colors[key])), foreground)
+        palette["base%02x" % index] = {"default": {"hex": color, "hex_stripped": color[1:]}}
+    lock_path = Path.home() / ".config/quickshell/.wallpaper-apply.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with tempfile.TemporaryDirectory(prefix="qs-theme-apply-") as temporary:
+            data = Path(temporary) / "palette.json"
+            data.write_text(json.dumps({"base16": palette}), encoding="utf-8")
+            backups = detach_matugen_links(matugen_output_links(config))
+            try:
+                subprocess.run(["matugen", "json", "--config", str(config), str(data)],
+                               check=True, capture_output=True, text=True)
+            except BaseException:
+                restore_matugen_links(backups)
+                raise
+
+
 def apply_wallpaper(wallpaper):
     image = Path(wallpaper).expanduser().resolve(strict=True)
     if not image.is_file():
         raise ValueError("Wallpaper is not a file")
-    executable = shutil.which("awww")
-    if not executable:
-        raise ValueError("No supported wallpaper command found (awww)")
-    subprocess.run([executable, "img", str(image)], check=True, capture_output=True, text=True)
+    template = Path.home() / ".config/aether/theme"
+    themes = Path.home() / ".config/quickshell/themes"
+    config = Path.home() / ".config/matugen/config.toml"
+    if not config.is_file():
+        raise ValueError("Matugen system configuration is not installed: " + str(config)
+                         + "; deploy the Matugen config and templates to ~/.config/matugen")
+    themes.parent.mkdir(parents=True, exist_ok=True)
+    with (themes.parent / ".wallpaper-apply.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        matugen_output_links(config)
+        with tempfile.TemporaryDirectory(prefix="qs-wallpaper-apply-") as temporary:
+            snapshot = Path(temporary) / ("wallpaper" + image.suffix.lower())
+            shutil.copyfile(image, snapshot)
+            palette = matugen_palette(snapshot, "dark", config)
+            generated = generate_missing([snapshot], template, themes, "dark", palette)
+        if generated["failures"]:
+            raise ValueError(generated["failures"][0])
+        result = apply(generated["previews"][0]["name"], themes, wallpaper=True)
+        try:
+            backups = detach_matugen_links(matugen_output_links(config))
+        except (OSError, ValueError) as error:
+            raise ValueError("Aether theme applied, but Matugen output preparation failed: " + str(error)) from error
+        try:
+            subprocess.run(["matugen", "image", "--config", str(config), "--source-color-index", "0",
+                            "--mode", "dark", generated["previews"][0]["wallpaper"]],
+                           check=True, capture_output=True, text=True)
+        except BaseException as error:
+            restore_matugen_links(backups)
+            if not isinstance(error, subprocess.CalledProcessError):
+                raise
+            raise ValueError("Aether theme applied, but Matugen system outputs failed: "
+                             + (error.stderr.strip() if error.stderr else str(error))) from error
+        pkill = shutil.which("pkill")
+        if pkill:
+            reload_result = subprocess.run([pkill, "-USR1", "-u", str(os.getuid()), "-x", "kitty"],
+                                           check=False, capture_output=True, text=True)
+            if reload_result.returncode not in (0, 1):
+                raise ValueError("Aether and Matugen themes applied, but Kitty reload failed: "
+                                 + (reload_result.stderr.strip() or "pkill exited with status %d" % reload_result.returncode))
+        name_path = themes.parent / "theme.name"
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=name_path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                output.write(result["name"] + "\n")
+                output.flush()
+                os.replace(temporary, name_path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return result
 
 
 def apply_directory(directory, wallpaper=""):
@@ -305,22 +482,31 @@ def apply_directory(directory, wallpaper=""):
     if selected and selected.parent != background_dir.resolve():
         selected = next((path for path in sorted(background_dir.glob("*"))
                          if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS), None)
+    awww = shutil.which("awww") if selected else None
+    if selected and not awww:
+        raise ValueError("awww is not installed or executable")
     if selected:
         command.extend(["--wallpaper", str(selected)])
     result = subprocess.run(command, check=True, capture_output=True, text=True)
     if "Theme applied successfully" not in result.stdout:
         raise ValueError("Aether did not confirm the theme was applied")
+    if selected:
+        try:
+            subprocess.run([awww, "img", str(selected)], check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as error:
+            raise ValueError("Aether theme applied, but awww wallpaper update failed: "
+                             + (error.stderr.strip() if error.stderr else str(error))) from error
     return {"name": directory.name, "colors": colors}
 
 
-def apply(name, themes):
+def apply(name, themes, wallpaper=False):
     if not re.fullmatch(r"wallpaper-[0-9a-f]{12}", name):
         raise ValueError("Invalid generated theme name")
     if not (Path(themes).expanduser() / name / "quickshell-preview.json").is_file():
         raise ValueError("Generated theme is no longer available")
     directory = Path(themes).expanduser() / name
     manifest = json.loads((directory / "quickshell-preview.json").read_text(encoding="utf-8"))
-    return apply_directory(directory, manifest.get("wallpaper", ""))
+    return apply_directory(directory, manifest.get("wallpaper", "") if wallpaper else "")
 
 
 def main():
@@ -378,9 +564,15 @@ def main():
         elif arguments.action == "apply":
             print(json.dumps(apply(arguments.name, arguments.themes)))
         elif arguments.action == "apply-wallpaper":
-            apply_wallpaper(arguments.wallpaper)
+            print(json.dumps(apply_wallpaper(arguments.wallpaper)))
         else:
-            print(json.dumps(apply_directory(arguments.directory, arguments.wallpaper)))
+            result = apply_directory(arguments.directory)
+            try:
+                apply_system_colors(result["colors"])
+            except (OSError, ValueError, subprocess.CalledProcessError) as error:
+                detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+                raise ValueError("Aether theme applied, but Matugen system outputs failed: " + detail) from error
+            print(json.dumps(result))
     except (OSError, ValueError, KeyError, shutil.Error, subprocess.CalledProcessError) as error:
         detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
         print(detail, file=sys.stderr)

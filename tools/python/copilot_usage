@@ -1,0 +1,254 @@
+#!/usr/bin/env python
+"""
+GitHub Copilot Usage Monitor
+
+Usage:
+    python tools/python/copilot_usage
+    python tools/python/copilot_usage --json
+    python tools/python/copilot_usage --token-stdin
+    python tools/python/copilot_usage --token-gpg TOKEN_FILE.gpg
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+
+API_URL = "https://api.github.com/copilot_internal/user"
+
+
+def get_token(token_stdin=False, token_gpg=None):
+    """Get a GitHub token from the selected source or GitHub CLI."""
+
+    if token_stdin:
+        token = sys.stdin.readline().strip()
+        if not token:
+            raise RuntimeError("No GitHub token was provided on standard input.")
+        return token
+
+    if token_gpg is not None:
+        if not shutil.which("gpg"):
+            raise RuntimeError("GPG is not installed or not on PATH.")
+        try:
+            token = subprocess.check_output(
+                ["gpg", "--quiet", "--decrypt", "--", token_gpg],
+                text=True,
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise RuntimeError("Unable to decrypt the GitHub token with GPG.") from error
+        if not token:
+            raise RuntimeError("The GPG-encrypted token file is empty.")
+        return token
+
+    token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
+
+    if token:
+        return token
+
+    if shutil.which("gh"):
+        try:
+            token = subprocess.check_output(
+                ["gh", "auth", "token"],
+                text=True,
+                stderr=subprocess.DEVNULL
+            ).strip()
+            if token:
+                return token
+        except (OSError, subprocess.CalledProcessError):
+            pass
+
+    raise RuntimeError(
+        "GitHub authentication not found. Run: gh auth login"
+    )
+
+
+def fetch_usage(token_stdin=False, token_gpg=None):
+    token = get_token(token_stdin, token_gpg)
+
+    request = urllib.request.Request(
+        API_URL,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "copilot-usage-monitor"
+        }
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return json.loads(response.read().decode())
+
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            raise RuntimeError("Authentication failed. Check your GitHub token.")
+        if error.code == 403:
+            raise RuntimeError(
+                "Access denied. Your token may lack Copilot access."
+            )
+        raise RuntimeError(f"GitHub API error: HTTP {error.code}")
+
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"Network error: {error.reason}")
+
+
+def normalize_usage(data):
+    """Normalize quota snapshots for terminal and widget output."""
+
+    snapshots = data.get("quota_snapshots", {})
+
+    results = []
+
+    if not isinstance(snapshots, dict):
+        return results
+
+    for name, item in snapshots.items():
+        if not isinstance(item, dict):
+            continue
+
+        limit = item.get("entitlementRequests")
+        used = item.get("usedRequests")
+        remaining = item.get("quota_remaining")
+
+        if limit is None:
+            limit = item.get("quota_limit")
+
+        if limit is None:
+            limit = item.get("entitlement")
+
+        if used is None:
+            used = item.get("credits_used")
+
+        if used is None and remaining is not None and limit is not None:
+            used = limit - remaining
+
+        if remaining is None and limit is not None and used is not None:
+            remaining = limit - used
+
+        percentage = item.get("remainingPercentage")
+
+        if percentage is None:
+            percentage = item.get("percent_remaining")
+
+        if percentage is None and limit and remaining is not None:
+            percentage = (remaining / limit) * 100
+
+        unlimited = item.get("unlimited", False)
+
+        results.append({
+            "name": name,
+            "used": used,
+            "limit": limit,
+            "remaining": remaining,
+            "remaining_percentage": round(percentage, 2)
+                if percentage is not None else None,
+            "reset_date": item.get("resetDate") or item.get("quota_reset_at"),
+            "unlimited": unlimited
+        })
+
+    return results
+
+
+def print_terminal(data, usage):
+    print("\nGitHub Copilot Usage")
+    print("=" * 38)
+
+    username = data.get("login", "Authenticated user")
+    print(f"Account   : {username}")
+
+    if not usage:
+        print("\nNo recognizable quota snapshots found.")
+        print("The endpoint response may have changed.")
+        return
+
+    for item in usage:
+        print(f"\n{item['name'].replace('_', ' ').title()}")
+        print("-" * 38)
+
+        if item["unlimited"]:
+            print("Balance   : Unlimited")
+            continue
+
+        print(f"Used      : {item['used']}")
+        print(f"Limit     : {item['limit']}")
+        print(f"Remaining : {item['remaining']}")
+
+        percentage = item["remaining_percentage"]
+        if percentage is not None:
+            print(f"Available : {percentage}%")
+
+        if item["reset_date"]:
+            print(f"Reset     : {item['reset_date']}")
+
+    print("\nUpdated:", datetime.now().astimezone().isoformat(timespec="seconds"))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="GitHub Copilot usage monitor"
+    )
+
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print JSON output"
+    )
+
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="Print compact JSON output"
+    )
+
+    authentication = parser.add_mutually_exclusive_group()
+    authentication.add_argument(
+        "--token-stdin", action="store_true",
+        help="Read a GitHub token from standard input"
+    )
+    authentication.add_argument(
+        "--token-gpg", metavar="FILE",
+        help="Decrypt a GPG-encrypted GitHub token file"
+    )
+
+    args = parser.parse_args()
+
+    try:
+        data = fetch_usage(args.token_stdin, args.token_gpg)
+        usage = normalize_usage(data)
+
+        output = {
+            "success": True,
+            "account": data.get("login"),
+            "usage": usage,
+            "updated": datetime.now().astimezone().isoformat()
+        }
+
+        if args.json or args.compact:
+            print(json.dumps(
+                output,
+                indent=None if args.compact else 2
+            ))
+        else:
+            print_terminal(data, usage)
+
+    except Exception as error:
+        if args.json or args.compact:
+            print(json.dumps({
+                "success": False,
+                "error": str(error)
+            }))
+        else:
+            print(f"Error: {error}", file=sys.stderr)
+
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

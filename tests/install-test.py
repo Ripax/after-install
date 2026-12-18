@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import termios
 import time
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -161,6 +162,18 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(source.read_text(), "user config")
             self.assertEqual(list(source.parent.glob("hyprlock.conf.backup.*")), [])
         self.assert_clean_temp()
+
+    def test_matugen_config_and_templates_are_deployed(self):
+        shutil.copytree(ROOT / ".config/matugen", self.repo / ".config/matugen")
+        result = self.run_make("install")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        config = self.home / ".config/matugen/config.toml"
+        installed = tomllib.loads(config.read_text())
+        self.assertEqual(config.read_bytes(), (ROOT / ".config/matugen/config.toml").read_bytes())
+        for template in installed["templates"].values():
+            path = Path(template["input_path"].replace("~/", str(self.home) + "/", 1))
+            self.assertTrue(path.is_file(), str(path))
+            self.assertEqual(path.read_bytes(), (ROOT / ".config/matugen/templates" / path.name).read_bytes())
 
     def test_direct_same_root_and_hard_link_are_already_in_place(self):
         source = self.write(".config/app.conf", "config")

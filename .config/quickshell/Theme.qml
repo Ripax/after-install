@@ -616,7 +616,13 @@ Item {
         popupOpened("aiUsageVisible")
         if (aiUsageVisible) refreshAiUsage()
     }
-    property string aiTool: "claude"   // "claude", "codex", or "opencode" — icon shown in the bar
+    property string aiTool: "claude"
+
+    readonly property alias aiCopilot: copilotUsage
+    CopilotUsage {
+        id: copilotUsage
+        enabled: theme.modClaude && theme._widgetsLoaded
+    }
 
     // ── AI usage data (single source of truth) ───────────────────
     // The bar pill (ClaudeWidget) and the AiUsagePanel both render from these —
@@ -1693,7 +1699,7 @@ Item {
                     if (parts.length > wsField + 15) theme.modMpris  = parts[wsField + 15] !== "0"
                     if (parts.length > wsField + 16) {
                         var at = parts[wsField + 16]
-                        if (at === "claude" || at === "codex" || at === "opencode") theme.aiTool = at
+                        if (at === "claude" || at === "codex" || at === "opencode" || at === "copilot") theme.aiTool = at
                     }
                     if (parts.length > wsField + 17) theme.styleFrost = parts[wsField + 17] === "1"
                     if (parts.length > wsField + 18) {

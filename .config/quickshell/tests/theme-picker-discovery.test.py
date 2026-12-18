@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,60 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ThemePickerDiscoveryTest(unittest.TestCase):
+    def test_theme_picker_ignores_stale_cache_and_carousel_resets_saved_state(self):
+        script = '''const fs = require("fs"), vm = require("vm"), assert = require("assert");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const carousel = process.argv[1].endsWith("ImageCarouselCarousel.qml");
+const context = { isThemeMode: true, imagesLoaded: false, imageArray: [], _lastScan: "",
+    root: { imagePickerVisible: true }, Qt: { callLater() {} },
+    Model: { loadRows: () => [{ filePath: "/live" }], indexForSelectedImage: () => 0 },
+    warmTimer: { restart() {} }, active: true, loadedMode: "theme", currentImage: "",
+    modeKey: () => "theme", scanHasOriginalThumbs: () => false, saveModeState() {} };
+context.panel = context;
+vm.createContext(context);
+const start = source.indexOf("    function applyScan(");
+const end = source.indexOf(carousel ? "    Process {" : "    function buildScanCmd(", start);
+vm.runInContext(source.slice(start, end), context);
+context.applyScan("deleted\\tthumbnail\\t/theme/deleted", true, "theme");
+assert.equal(context.imageArray.length, 0);
+context.applyScan("live\\tthumbnail\\t/theme/live", false, "theme");
+assert.equal(context.imageArray[0].filePath, "/live");
+if (carousel) {
+    context.imageArray = [{ filePath: "/deleted" }];
+    context.imagesLoaded = true;
+    context.startCurrentForMode = () => {};
+    vm.runInContext(source.slice(source.indexOf("    function syncOpen()"), source.indexOf("    Connections {")), context);
+    context.syncOpen();
+    assert.equal(context.imageArray.length, 0);
+    assert.equal(context.imagesLoaded, false);
+}'''
+        for filename in ("ImageCarouselPanel.qml", "ImageCarouselHearthstone.qml", "ImageCarouselCarousel.qml"):
+            with self.subTest(picker=filename):
+                subprocess.run(["node", "-e", script, str(ROOT / "panels" / filename)], check=True)
+
+    def test_deleted_theme_disappears_on_next_scan(self):
+        for filename in ("ImageCarouselPanel.qml", "ImageCarouselHearthstone.qml", "ImageCarouselCarousel.qml"):
+            with self.subTest(picker=filename), tempfile.TemporaryDirectory() as temporary:
+                home = Path(temporary)
+                saved = home / ".config/quickshell/themes/wallpaper-123456abcdef"
+                preset = home / ".config/quickshell/themes/qs-preset-tide"
+                aether = home / ".config/aether/themes/other"
+                for directory in (saved, preset, aether):
+                    (directory / "backgrounds").mkdir(parents=True)
+                    (directory / "backgrounds/wallpaper.jpg").write_bytes(b"image")
+                source = (ROOT / "panels" / filename).read_text()
+                section = source.split('function buildScanCmd(', 1)[1].split('} else {', 1)[0]
+                lines = re.findall(r'^\s*("(?:[^"\\]|\\.)*")\s*,?$', section, re.MULTILINE)
+                command = " ".join(json.loads(line) for line in lines)
+                def scan():
+                    result = subprocess.run(["bash", "-c", command], env=dict(os.environ, HOME=temporary),
+                                            capture_output=True, text=True, check=True)
+                    return {Path(row.split("\t")[2]) for row in result.stdout.splitlines()}
+                self.assertEqual(scan(), {saved, preset, aether})
+                shutil.rmtree(saved)
+                self.assertEqual(scan(), {preset, aether})
+                self.assertFalse(saved.exists())
+
     def test_wallpaper_selection_and_cached_theme_roots(self):
         script = '''const fs = require("fs"), vm = require("vm"), assert = require("assert");
 const ctx = {}; vm.createContext(ctx); vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
@@ -104,7 +159,7 @@ assert(!ctx.themeRowsInRoots("/a\\t/b\\t/home/test/.config/other/themes/theme\\n
                         self.assertEqual(Path(existing[0]).resolve(), home / ".config/aether/themes/existing/backgrounds/wallpaper.jpg")
                         self.assertIn('!isThemeMode && images.length === 0', source)
 
-    def test_generated_picker_theme_passes_wallpaper_to_aether(self):
+    def test_generated_picker_theme_does_not_apply_wallpaper(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             template = home / ".config/aether/theme"
@@ -120,10 +175,13 @@ assert(!ctx.themeRowsInRoots("/a\\t/b\\t/home/test/.config/other/themes/theme\\n
             executable = home / "aether"
             executable.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$AETHER_TEST_ARGS"\nprintf "Theme applied successfully\\n"\n')
             executable.chmod(0o755)
+            awww = home / "awww"
+            awww.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$AWWW_TEST_ARGS"\n')
+            awww.chmod(0o755)
             arguments = home / "arguments"
             environment = dict(os.environ, HOME=temporary,
                                PATH=temporary + os.pathsep + os.environ.get("PATH", ""),
-                               AETHER_TEST_ARGS=str(arguments))
+                               AETHER_TEST_ARGS=str(arguments), AWWW_TEST_ARGS=str(home / "awww-arguments"))
             generated = subprocess.run([sys.executable, str(ROOT / "services/wallpaper-theme.py"), "generate",
                                         str(wallpaper), str(template), str(themes)], env=environment,
                                        capture_output=True, text=True, check=True)
@@ -141,8 +199,8 @@ assert(!ctx.themeRowsInRoots("/a\\t/b\\t/home/test/.config/other/themes/theme\\n
                                     capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(result.stdout)["name"], theme.name)
             self.assertEqual(arguments.read_text().splitlines(),
-                             ["--import-colors-toml", str(theme / "colors.toml"), "--wallpaper",
-                              str(theme / "backgrounds/wallpaper.jpg")])
+                             ["--import-colors-toml", str(theme / "colors.toml")])
+            self.assertFalse((home / "awww-arguments").exists())
 
 
 if __name__ == "__main__":

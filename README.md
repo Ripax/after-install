@@ -18,6 +18,12 @@ or that all later copies will succeed. `make dry-run` or
 `make DRY_RUN=1 install` previews changes; overlapping source trees may cause
 additional collisions during a real run. `make -n install` only prints commands.
 
+The wallpaper theme service requires `.config/matugen/config.toml` and the
+referenced `.config/matugen/templates` in the destination home. Deploying or
+symlinking only `.config/quickshell` does not install them. The normal file
+deployment includes both directories; preview it with `make dry-run` before
+using `make install` and review its backup requirements below.
+
 ## Required system backup
 
 Every real deployment, including direct calls to `tools/install-files.sh`,

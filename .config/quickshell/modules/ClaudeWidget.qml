@@ -3,10 +3,6 @@ import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 
-// Combined AI-usage pill (Claude Code + OpenAI Codex + OpenCode). The bar shows ONE tool
-// (root.aiTool) as a themed-tinted SVG with a bottom-up usage fill; the tooltip
-// shows all tracked tools; clicking opens the AiUsagePanel where the tool can be switched.
-// Gating is unchanged: root.modClaude is the on/off toggle for the whole pill.
 Item {
     id: rootMod
     required property var root
@@ -14,6 +10,7 @@ Item {
     // ── which tool the bar pill displays ──
     readonly property bool isCodex: root.aiTool === "codex"
     readonly property bool isOpenCode: root.aiTool === "opencode"
+    readonly property bool isCopilot: root.aiTool === "copilot"
     readonly property bool isLogo: isCodex || isOpenCode
     readonly property url  logoSource: Qt.resolvedUrl(isOpenCode ? "../assets/opencode-mark.svg" : "../assets/codex.svg")
     readonly property var  logoSourceSize: isOpenCode ? Qt.size(20, 12) : Qt.size(56, 56)
@@ -78,15 +75,13 @@ Item {
     readonly property bool ocSignal: ocActive || ((ocPct5h > 0 || ocToday > 0) && ocFresh)
 
     // ── selected-tool display values ──
-    readonly property int  pct5h:   isOpenCode ? ocPct5h : (isCodex ? cxPrimaryPct : clPct5h)
+    readonly property int  pct5h:   isCopilot ? root.aiCopilot.usedPercentage : (isOpenCode ? ocPct5h : (isCodex ? cxPrimaryPct : clPct5h))
     readonly property int  pct5hStep: Math.round(pct5h / 5) * 5
-    readonly property bool selFresh: isOpenCode ? ocFresh : (isCodex ? cxFresh : clFresh)
-    readonly property bool selSignal: isOpenCode ? ocSignal : (isCodex ? cxSignal : clSignal)
-    readonly property bool blocked:  (isCodex || isOpenCode) ? false : clBlocked
+    readonly property bool selFresh: isCopilot ? root.aiCopilot.fresh : (isOpenCode ? ocFresh : (isCodex ? cxFresh : clFresh))
+    readonly property bool selSignal: isCopilot ? root.aiCopilot.hasPercentage : (isOpenCode ? ocSignal : (isCodex ? cxSignal : clSignal))
+    readonly property bool blocked:  (isCodex || isOpenCode || isCopilot) ? false : clBlocked
 
-    // show whenever the gate is on AND either tool has a signal — the pill stays
-    // reachable (to open the panel + switch) even if the selected tool is idle
-    readonly property bool shown: (clSignal || cxSignal || ocSignal) && root.modClaude
+    readonly property bool shown: root.modClaude
 
     readonly property string tooltipText: {
         var lines = []
@@ -118,6 +113,14 @@ Item {
             if (ocTokens) lines.push(ocTokens + " tokens" + (ocRate ? "  · " + ocRate : ""))
             if (ocToday > 0) lines.push("today: " + (ocToday / 1e6).toFixed(2) + "M tok")
             if (ocModel) lines.push(ocModel)
+        }
+        var quota = root.aiCopilot.quota
+        if (quota) {
+            if (lines.length) lines.push("")
+            lines.push("GitHub Copilot" + (root.aiCopilot.fresh ? "" : " (stale)"))
+            lines.push("Used: " + root.aiCopilot.valueText(quota.used))
+            lines.push("Limit: " + (quota.unlimited ? "Unlimited" : root.aiCopilot.valueText(quota.limit)))
+            lines.push("Remaining: " + (quota.unlimited ? "Unlimited" : root.aiCopilot.valueText(quota.remaining)))
         }
         return lines.length ? lines.join("\n") : "AI usage"
     }
@@ -195,7 +198,7 @@ Item {
 
                 UiText {
                     id: glyphBase
-                    text: String.fromCodePoint(0xF167A)
+                    text: rootMod.isCopilot ? String.fromCodePoint(0xF09B) : String.fromCodePoint(0xF167A)
                     renderType: Text.QtRendering
                     color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.25)
                     font.family: root.mono
@@ -211,7 +214,7 @@ Item {
                     Behavior on height { NumberAnimation { duration: 600; easing.type: Easing.OutCubic } }
                     UiText {
                         anchors.bottom: parent.bottom
-                        text: String.fromCodePoint(0xF167A)
+                        text: rootMod.isCopilot ? String.fromCodePoint(0xF09B) : String.fromCodePoint(0xF167A)
                         renderType: Text.QtRendering
                         color: root.seal
                         font.family: root.mono
@@ -273,7 +276,9 @@ Item {
 
         UiText {
             anchors.verticalCenter: parent.verticalCenter
-            text: rootMod.blocked
+            text: rootMod.isCopilot && root.aiCopilot.quota && root.aiCopilot.quota.unlimited
+                ? "INF"
+                : rootMod.blocked
                 ? "BLK"
                 : (rootMod.selSignal ? String(rootMod.pct5h).padStart(2, "0") + "%" : "··")
             color: rootMod.blocked

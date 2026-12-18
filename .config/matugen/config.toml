@@ -3,7 +3,7 @@
 [templates.kitty]
 input_path = "~/.config/matugen/templates/kitty.conf"
 output_path = "~/.config/kitty/htmldigger.conf"
-post_hook = "pkill -USR1 kitty 2>/dev/null || true"
+post_hook = "pkill -USR1 -u \"$(id -u)\" -x kitty 2>/dev/null || true"
 
 [templates.gtk3]
 input_path = "~/.config/matugen/templates/gtk.css"

@@ -51,11 +51,13 @@ Item {
     property alias bgRunning: applyBgProc.running
     property alias bgCommand: applyBgProc.command
     property alias errorText: applyBgError.text
-    QtObject { id: root; property bool imagePickerVisible: true }
+    property alias appliedPayload: root.appliedPayload
+    QtObject { id: root; property bool imagePickerVisible: true; property string appliedPayload: ""; function ipcApplyTheme(payload) { appliedPayload = payload } }
     QtObject { id: quickshell; function env(name) { return "/home/test" } }
     QtObject { id: applyBgProc; property bool running: false; property var command: [] }
     QtObject { id: applyThemeProc; property bool running: false; property var command: [] }
     QtObject { id: applyBgError; property string text: "" }
+    QtObject { id: applyBgOutput; property string text: "generated-palette" }
     SELECTION
     HANDLER
 }'''.replace("SELECTION", selection).replace("HANDLER", handler)
@@ -76,10 +78,12 @@ Item {
                     QMetaObject.invokeMethod(instance, "bgExited", Q_ARG("QVariant", 1))
                     self.assertTrue(instance.property("pickerVisible"))
                     self.assertEqual(instance.property("themeApplyError"), "daemon unavailable")
+                    self.assertEqual(instance.property("appliedPayload"), "")
                     QMetaObject.invokeMethod(instance, "applySelected")
                     self.assertEqual(instance.property("themeApplyError"), "")
                     QMetaObject.invokeMethod(instance, "bgExited", Q_ARG("QVariant", 0))
                     self.assertFalse(instance.property("pickerVisible"))
+                    self.assertEqual(instance.property("appliedPayload"), "generated-palette")
 
 
 if __name__ == "__main__":

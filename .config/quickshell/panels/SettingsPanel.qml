@@ -11,30 +11,9 @@ PanelWindow {
     required property var variantHost
     readonly property var theme: variantHost.activeItem ? variantHost.activeItem.settingsTheme : null
     property int page: 0
-    readonly property string themeGenerator: Quickshell.env("HOME") + "/.config/quickshell/services/wallpaper-theme.py"
-    readonly property string generatedThemes: Quickshell.env("HOME") + "/.config/quickshell/themes"
-    property string batchMessage: ""
-    property bool batchError: false
-    property bool batchPending: false
-    property bool awaitingWallpaperSources: false
     property var windowSettingsSavingValue: null
     readonly property string windowSettingsHelper: Quickshell.env("HOME") + "/.config/quickshell/services/window-settings.py"
-
-    function generateMissing() {
-        if (!theme) return
-        if (batchProcess.running) {
-            batchPending = true
-            return
-        }
-        batchPending = false
-        batchError = false
-        batchMessage = "Checking wallpaper themes..."
-        batchProcess.command = ["python3", themeGenerator, "generate-missing",
-                                theme.themeRoot, generatedThemes]
-                                .concat(theme.wallpaperSourcePaths)
-                                .concat(["--mode", "dark"])
-        batchProcess.running = true
-    }
+    signal windowPickerFinished(var windows, string error)
 
     function open() {
         if (!variantHost.ready || !theme) return
@@ -46,10 +25,8 @@ PanelWindow {
             windowSettingsProcess.command = ["python3", windowSettingsHelper, "load"]
             windowSettingsProcess.running = true
         }
-        awaitingWallpaperSources = !theme.currentThemeName
-        generateMissing()
     }
-    function close() { visible = false; awaitingWallpaperSources = false }
+    function close() { visible = false }
     function toggle() { if (visible) close(); else open() }
     function openPicker(mode) {
         close()
@@ -115,23 +92,23 @@ PanelWindow {
         }
     }
     Process {
-        id: batchProcess
-        stdout: StdioCollector { id: batchOutput; waitForEnd: true }
-        stderr: StdioCollector { id: batchErrorOutput; waitForEnd: true }
-        onExited: function(code) {
-            try {
-                let result = JSON.parse(batchOutput.text)
-                panel.batchError = code !== 0 || result.failures.length > 0
-                panel.batchMessage = panel.batchError
-                    ? "Wallpaper theme generation failed: " + result.failures.join("; ")
-                    : "Wallpaper themes: " + result.generated + " generated, " + result.skipped + " already available."
-            } catch (error) {
-                panel.batchError = true
-                panel.batchMessage = "Wallpaper theme generation failed: " + (batchErrorOutput.text.trim() || "Could not read the result.")
+        id: windowPickerProcess
+        command: ["python3", panel.windowSettingsHelper, "windows"]
+        stdout: StdioCollector { id: windowPickerOutput; waitForEnd: true }
+        stderr: StdioCollector { id: windowPickerErrors; waitForEnd: true }
+        onExited: function(code, exitStatus) {
+            if (!panel.visible || panel.page !== 5) return
+            if (code !== 0 || exitStatus !== 0) {
+                panel.windowPickerFinished([], windowPickerErrors.text.trim() || "Could not list windows.")
+                return
             }
-            Qt.callLater(function() {
-                if (panel.batchPending) panel.generateMissing()
-            })
+            try {
+                const windows = JSON.parse(windowPickerOutput.text)
+                if (!Array.isArray(windows)) throw new Error("Invalid window list")
+                panel.windowPickerFinished(windows, "")
+            } catch (error) {
+                panel.windowPickerFinished([], "Could not read the window list.")
+            }
         }
     }
     Connections {
@@ -140,12 +117,6 @@ PanelWindow {
     }
     Connections {
         target: panel.theme
-        function onWallpaperSourcePathsChanged() {
-            if (panel.visible && panel.awaitingWallpaperSources && panel.theme.currentThemeName) {
-                panel.awaitingWallpaperSources = false
-                panel.generateMissing()
-            }
-        }
         function onImagePickerVisibleChanged() {
             if (panel.theme.imagePickerVisible) panel.close()
         }
@@ -432,22 +403,21 @@ PanelWindow {
                             width: parent.width
                             spacing: 10
 
-                            Text {
-                                visible: panel.batchMessage !== ""
-                                text: panel.batchMessage
-                                color: panel.batchError ? panel.theme.seal : panel.theme.sumiHi
-                                font.family: panel.theme.mono; font.pixelSize: 11
-                                Layout.fillWidth: true; wrapMode: Text.Wrap
-                            }
-
                             WindowSettings {
+                                id: windowSettings
                                 visible: panel.page === 5
                                 theme: panel.theme
                                 settingsData: windowSettingsController.draft
                                 message: windowSettingsController.message
                                 failed: windowSettingsController.failed
+                                pickerBusy: windowPickerProcess.running
                                 onEdited: function(value) { windowSettingsController.update(value) }
+                                onPickRequested: windowPickerProcess.running = true
                                 Layout.fillWidth: true
+                                Connections {
+                                    target: panel
+                                    function onWindowPickerFinished(windows, error) { windowSettings.showPickerWindows(windows, error) }
+                                }
                             }
 
                             ColumnLayout {

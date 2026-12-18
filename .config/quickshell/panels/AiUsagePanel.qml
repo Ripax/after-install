@@ -4,9 +4,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 
-// AI usage panel: shows Claude Code, OpenAI Codex, and OpenCode usage and lets the user
-// switch which tool's icon the bar pill displays (root.aiTool). Opened from the
-// combined AI pill (ClaudeWidget). Reads the same caches the bar widget reads.
 PanelWindow {
     id: aiPanel
     required property var root
@@ -69,6 +66,7 @@ PanelWindow {
     readonly property bool   showClaude:  root.aiTool === "claude"
     readonly property bool   showCodex:   root.aiTool === "codex"
     readonly property bool   showOpenCode: root.aiTool === "opencode"
+    readonly property bool   showCopilot: root.aiTool === "copilot"
 
     property real reveal: root.aiUsageVisible ? 1 : 0
     Behavior on reveal {
@@ -268,10 +266,10 @@ PanelWindow {
                     height: 28
                     spacing: 6
                     Repeater {
-                        model: [ { id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" } ]
+                        model: [ { id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "copilot", label: "Copilot" } ]
                         Rectangle {
                             required property var modelData
-                            width: root.evenW((parent.width - 12) / 3)
+                            width: root.evenW((parent.width - 18) / 4)
                             height: 28; radius: root.tileRadius
                             readonly property bool active: root.aiTool === modelData.id
                             color: active ? root.fillActive
@@ -298,6 +296,33 @@ PanelWindow {
                 }
 
                 Rectangle { width: parent.width; height: 1; color: root.sep }
+
+                Item {
+                    visible: aiPanel.showCopilot
+                    width: parent.width; height: 16
+                    UiText {
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        text: "GitHub Copilot"; color: root.ink
+                        font.family: root.mono; font.pixelSize: 12; font.weight: Font.Medium
+                    }
+                    UiText {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        text: root.aiCopilot.checking ? "updating" : (root.aiCopilot.fresh ? "live" : "stale")
+                        color: root.aiCopilot.fresh ? root.sumi : root.sealRaw
+                        font.family: root.mono; font.pixelSize: 10
+                    }
+                }
+                UiText {
+                    visible: aiPanel.showCopilot && !root.aiCopilot.quota
+                    width: parent.width
+                    text: root.aiCopilot.checking ? "Loading usage" : "Usage unavailable"
+                    color: root.sumiHi; font.family: root.mono; font.pixelSize: 11
+                }
+                UsageRow { visible: aiPanel.showCopilot && root.aiCopilot.hasPercentage; label: "Used"; pct: root.aiCopilot.usedPercentage; dim: !root.aiCopilot.fresh }
+                DetailRow { visible: aiPanel.showCopilot && !!root.aiCopilot.quota; k: "Used"; v: root.aiCopilot.quota ? root.aiCopilot.valueText(root.aiCopilot.quota.used) : "" }
+                DetailRow { visible: aiPanel.showCopilot && !!root.aiCopilot.quota; k: "Limit"; v: root.aiCopilot.quota ? (root.aiCopilot.quota.unlimited ? "Unlimited" : root.aiCopilot.valueText(root.aiCopilot.quota.limit)) : "" }
+                DetailRow { visible: aiPanel.showCopilot && !!root.aiCopilot.quota; k: "Remaining"; v: root.aiCopilot.quota ? (root.aiCopilot.quota.unlimited ? "Unlimited" : root.aiCopilot.valueText(root.aiCopilot.quota.remaining)) : "" }
+                DetailRow { visible: aiPanel.showCopilot && !!root.aiCopilot.quota && root.aiCopilot.quota.resetDate !== ""; k: "Reset"; v: root.aiCopilot.quota ? root.aiCopilot.quota.resetDate : "" }
 
                 // ── Claude Code ──
                 Item {

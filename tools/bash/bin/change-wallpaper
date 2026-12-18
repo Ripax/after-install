@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -u
+set -o pipefail
 
 usage() {
     echo "Usage: $(basename "$0") [wallpaper-directory]"
@@ -42,41 +43,42 @@ if [[ -z "$wallpaper_dir" ]]; then
     exit 1
 fi
 
-for command in awww awww-daemon find shuf; do
+for command in python3 find shuf cp mktemp; do
     if ! command -v "$command" >/dev/null 2>&1; then
         echo "Error: '$command' is not installed." >&2
         exit 1
     fi
 done
 
-# Start awww-daemon if it is not already running.
-if ! pgrep -x "awww-daemon" >/dev/null 2>&1; then
-    awww-daemon >/dev/null 2>&1 &
-    sleep 1
+service="$HOME/.config/quickshell/services/wallpaper-theme.py"
+if [[ ! -f "$service" ]]; then
+    echo "Error: Quickshell wallpaper theme service is not installed." >&2
+    exit 1
 fi
 
-wallpaper=$(find "$wallpaper_dir" -type f \
+wallpaper=""
+IFS= read -r -d '' wallpaper < <(find "$wallpaper_dir" -type f \
     \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" -o -iname "*.webp" \) \
-    -print0 | shuf -z -n 1)
+    -print0 | shuf -z -n 1) || true
 
 if [[ -z "$wallpaper" ]]; then
     echo "No wallpaper images found in: $wallpaper_dir" >&2
     exit 1
 fi
 
-if ! awww img "$wallpaper" \
-    --transition-type random \
-    --transition-duration 5 \
-    --transition-fps 60 \
-    --transition-pos 0.5,0.5; then
-    echo "Failed to set wallpaper: $wallpaper" >&2
+kitty_config="$HOME/.config/kitty/htmldigger.conf"
+if [[ -f "$kitty_config" ]]; then
+    if ! backup=$(mktemp "${kitty_config}.backup.XXXXXXXX") || ! cp -- "$kitty_config" "$backup"; then
+        echo "Failed to back up Kitty theme: $kitty_config" >&2
+        exit 1
+    fi
+    echo "Kitty theme backup: $backup"
+fi
+
+if ! python3 "$service" apply-wallpaper "$wallpaper"; then
+    echo "Failed to apply wallpaper theme: $wallpaper" >&2
     exit 1
 fi
 
 echo "Wallpaper changed to:"
 echo "$wallpaper"
-
-if ! matugen --contrast 1 --source-color-index 0 image "$wallpaper"; then
-    echo "Wallpaper changed, but Matugen failed to generate system colors." >&2
-    exit 1
-fi

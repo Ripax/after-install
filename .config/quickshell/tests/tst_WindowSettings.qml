@@ -21,6 +21,7 @@ TestCase {
     }
     Panels.WindowSettings { id: settings; width: 500; theme: testTheme }
     SignalSpy { id: editSpy; target: settings; signalName: "edited" }
+    SignalSpy { id: pickerSpy; target: settings; signalName: "pickRequested" }
     Panels.WindowSettingsController { id: autoController; debounceInterval: 30 }
     SignalSpy { id: saveSpy; target: autoController; signalName: "saveRequested" }
     Loader {
@@ -40,10 +41,60 @@ TestCase {
         settings.width = 500
         settings.populate({gaps_in: 7, gaps_out: 20, border_size: 2, rounding: 10,
             active_opacity: 0.96, inactive_opacity: 0.94, fullscreen_opacity: 0.96,
-            blur: false, opacity_mode: "only", blur_mode: "exclude",
+            blur: false, blur_size: 3, blur_passes: 1, opacity_mode: "only", blur_mode: "exclude",
             opacity_classes: ["firefox", "org.example.*"], blur_classes: []})
         wait(0)
         editSpy.clear()
+        pickerSpy.clear()
+        settings.pickerTarget = ""
+        settings.pickerWindows = []
+        settings.pickerMessage = ""
+    }
+
+    function test_picker_adds_to_the_selected_rule_without_duplicates() {
+        mouseClick(findChild(settings, "opacity-pick"))
+        compare(pickerSpy.count, 1)
+        compare(pickerSpy.signalArguments[0][0], "opacity")
+        settings.showPickerWindows([{class: "kitty", title: "Terminal"}], "")
+        compare(settings.pickerWindows[0].label, "Terminal (kitty)")
+        const picker = findChild(settings, "opacity-picker")
+        wait(0)
+        verify(picker.popup.visible)
+        picker.forceActiveFocus()
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        compare(editSpy.count, 1)
+        compare(editSpy.signalArguments[0][0].opacity_classes.join("|"), "firefox|org.example.*|kitty")
+        compare(editSpy.signalArguments[0][0].opacity_mode, "only")
+        settings.addPickedClass("opacity", "kitty")
+        compare(editSpy.count, 1)
+        verify(settings.pickerMessage.indexOf("already listed") !== -1)
+        findChild(settings, "blur-enabled").checked = true
+        editSpy.clear()
+        settings.requestPicker("blur")
+        settings.showPickerWindows([{class: "vlc", title: "Video"}], "")
+        const blurPicker = findChild(settings, "blur-picker")
+        wait(0)
+        verify(blurPicker.popup.visible)
+        blurPicker.forceActiveFocus()
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        compare(editSpy.count, 1)
+        compare(editSpy.signalArguments[0][0].blur_classes.join("|"), "vlc")
+        compare(editSpy.signalArguments[0][0].blur_mode, "exclude")
+        compare(editSpy.signalArguments[0][0].opacity_classes.join("|"), "firefox|org.example.*|kitty")
+    }
+
+    function test_picker_errors_and_disabled_blur() {
+        verify(!findChild(settings, "blur-pick").enabled)
+        settings.requestPicker("opacity")
+        settings.showPickerWindows([], "Hyprland unavailable")
+        compare(settings.pickerMessage, "Hyprland unavailable")
+        compare(settings.pickerTarget, "")
+        settings.requestPicker("opacity")
+        settings.showPickerWindows([], "")
+        compare(settings.pickerMessage, "No selectable windows found.")
+        compare(editSpy.count, 0)
     }
 
     function test_population_and_independent_modes() {
@@ -89,11 +140,39 @@ TestCase {
         compare(value.fullscreen_opacity, 0.97)
     }
 
+    function test_global_blur_size_slider() {
+        const setting = findChild(settings, "blur-size")
+        const slider = findChild(setting, "slider")
+        compare(slider.from, 1)
+        compare(slider.to, 20)
+        compare(slider.value, 3)
+        slider.forceActiveFocus()
+        keyClick(Qt.Key_Right)
+        compare(slider.value, 4)
+        compare(findChild(setting, "value-label").text, "4")
+        compare(editSpy.count, 1)
+        compare(editSpy.signalArguments[0][0].blur_size, 4)
+    }
+
+    function test_global_blur_smoothness_slider() {
+        const setting = findChild(settings, "blur-passes")
+        const slider = findChild(setting, "slider")
+        compare(slider.from, 1)
+        compare(slider.to, 4)
+        compare(slider.value, 1)
+        slider.forceActiveFocus()
+        keyClick(Qt.Key_Right)
+        compare(slider.value, 2)
+        compare(findChild(setting, "value-label").text, "2")
+        compare(editSpy.count, 1)
+        compare(editSpy.signalArguments[0][0].blur_passes, 2)
+    }
+
     function test_slider_layout_at_narrow_width() {
         settings.width = 200
         wait(50)
         const names = ["inner-gap", "outer-gap", "border-width", "corner-radius",
-                       "active-opacity", "inactive-opacity", "fullscreen-opacity"]
+                       "active-opacity", "inactive-opacity", "fullscreen-opacity", "blur-size", "blur-passes"]
         for (let index = 0; index < names.length; index++) {
             const setting = findChild(settings, names[index])
             const caption = findChild(setting, "caption")
@@ -126,7 +205,7 @@ TestCase {
         compare(editSpy.signalArguments[0][0].opacity_classes.join("|"), "firefox|org.example.*")
         settings.populate({gaps_in: 7, gaps_out: 20, border_size: 2, rounding: 10,
             active_opacity: 0.96, inactive_opacity: 0.94, fullscreen_opacity: 0.96,
-            blur: false, opacity_mode: "only", blur_mode: "exclude",
+            blur: false, blur_size: 3, blur_passes: 1, opacity_mode: "only", blur_mode: "exclude",
             opacity_classes: ["firefox"], blur_classes: []})
         compare(editSpy.count, 1)
     }
@@ -134,7 +213,7 @@ TestCase {
     function test_closed_page_preserves_pending_class_edit_and_error() {
         autoController.initialize({gaps_in: 7, gaps_out: 20, border_size: 2, rounding: 10,
             active_opacity: 0.96, inactive_opacity: 0.94, fullscreen_opacity: 0.96,
-            blur: false, opacity_mode: "only", blur_mode: "exclude",
+            blur: false, blur_size: 3, blur_passes: 1, opacity_mode: "only", blur_mode: "exclude",
             opacity_classes: [], blur_classes: []})
         autoLoader.active = true
         compare(saveSpy.count, 0)

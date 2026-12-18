@@ -118,7 +118,7 @@ PanelWindow {
         stdout: StdioCollector {
             onStreamFinished: {
                 panel.currentImage = panel.isThemeMode ? this.text.trim() : Model.currentWallpaperForOutput(this.text, root.activePopupScreenName)
-                cacheProc.running = false; cacheProc.running = true   // instant from cache
+                if (!panel.isThemeMode) { cacheProc.running = false; cacheProc.running = true }
                 var cmd = panel.buildScanCmd()
                 if (panel.isThemeMode) cmd[2] = Model.preparePresetsCommand(Quickshell.env("HOME"), root) + "; " + cmd[2]
                 cmd[2] = cmd[2] + " | tee " + panel.shq(panel.scanCachePath)
@@ -159,7 +159,7 @@ PanelWindow {
     function applyScan(text, fromCache) {
         var t = String(text || "")
         if (fromCache && !t.trim()) return   // cache empty → wait for live scan; live empty → fall through to empty-state
-        if (fromCache && isThemeMode && !Model.themeRowsInRoots(t, Quickshell.env("HOME"))) return
+        if (fromCache && isThemeMode) return
         if (fromCache && scanHasOriginalThumbs(t)) return
         if (fromCache && imagesLoaded) return
         if (!fromCache && t.trim() === _lastScan.trim() && imagesLoaded) { panel.warmVisible(); warmTimer.restart(); return }
@@ -236,12 +236,14 @@ PanelWindow {
     Process {
         id: applyBgProc
         command: []
+        stdout: StdioCollector { id: applyBgOutput; waitForEnd: true }
         stderr: StdioCollector { id: applyBgError; waitForEnd: true }
         onExited: function(code) {
             if (code !== 0) {
                 panel.themeApplyError = applyBgError.text.trim() || "Wallpaper application failed."
                 return
             }
+            root.ipcApplyTheme(applyBgOutput.text)
             if (root.imagePickerVisible && panel.active && !panel.isThemeMode)
                 root.imagePickerVisible = false
         }
