@@ -5,7 +5,72 @@ config=/etc/samba/smb-tailscale.conf
 unit=/etc/systemd/system/samba-tailscale.service
 state=/var/lib/samba-tailscale
 
-die() { printf '%s\n' "$*" >&2; exit 1; }
+ui_width=76
+ui_bold='' ui_dim='' ui_accent='' ui_good='' ui_warn='' ui_bad=''
+ui_marker='>'
+if [[ -t 1 ]]; then
+	ui_size=$(stty size <&1 2>/dev/null) || ui_size=''
+	[[ ${ui_size##* } =~ ^[0-9]+$ && ${ui_size##* } -gt 0 ]] && ui_width=${ui_size##* }
+fi
+if [[ ${COLUMNS:-} =~ ^[0-9]+$ && ${COLUMNS} -gt 0 ]]; then ui_width=$COLUMNS; fi
+(( ui_width > 76 )) && ui_width=76
+ui_locale=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+if [[ ${ui_locale,,} == *utf-8* || ${ui_locale,,} == *utf8* ]]; then ui_marker='›'; fi
+if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR+x} ]]; then
+	ui_bold=$'\033[1m' ui_dim=$'\033[2m' ui_accent=$'\033[36m'
+	ui_good=$'\033[32m' ui_warn=$'\033[33m' ui_bad=$'\033[31m'
+fi
+
+ui_line() {
+	local text=$1 style=${2:-} part char length cells char_width char_code
+	while [[ -n $text ]]; do
+		length=0 cells=0
+		while (( length < ${#text} )); do
+			char=${text:length:1}
+			char_width=1
+			printf -v char_code '%d' "'$char"
+			(( char_code < 128 )) || char_width=2
+			if (( cells + char_width > ui_width && length > 0 )); then break; fi
+			((cells+=char_width, length+=1))
+		done
+		part=${text:0:length}
+		if (( ${#text} > length )) && [[ $part == *' '* && ${text:length:1} != ' ' && ${part% *} != '' ]]; then
+			part=${part% *}
+		fi
+		printf '%s%s%s\n' "$style" "$part" "${style:+$'\033[0m'}"
+		text=${text:${#part}}
+		text=${text#"${text%%[! ]*}"}
+	done
+}
+
+ui_message() {
+	if [[ -t 1 ]]; then ui_line "$1" "${2:-}"; else printf '%s\n' "$1"; fi
+}
+ui_section() { printf '\n'; ui_message "$1" "$ui_bold$ui_accent"; }
+ui_prompt() {
+	local destination=$1 label=$2 value prompt=$ui_marker
+	if [[ -t 0 ]]; then
+		if [[ -t 1 ]]; then ui_message "$label" "$ui_bold"; else ui_line "$label" >&2; fi
+		(( ui_width <= 1 )) || prompt+=' '
+		if [[ -t 2 && ${TERM:-} != dumb && -z ${NO_COLOR+x} ]]; then prompt=$'\033[36m'${prompt}$'\033[0m'; fi
+		read -r -p "$prompt" value || return
+	else
+		read -r value || return
+	fi
+	printf -v "$destination" '%s' "$value"
+}
+die() {
+	if [[ -t 2 ]]; then
+		local error_color=''
+		[[ ${TERM:-} == dumb || -n ${NO_COLOR+x} ]] || error_color=$'\033[1;31m'
+		printf '\n' >&2
+		ui_line 'ERROR' "$error_color" >&2
+		ui_line "$*" >&2
+	else
+		printf '%s\n' "$*" >&2
+	fi
+	exit 1
+}
 
 if [[ ${1:-} == --help ]]; then
 	printf 'Usage: bash %s\n' "$0"
@@ -68,18 +133,11 @@ remote_relationship() (
 )
 
 show_header() {
-	local width=80 inner border text part pad icon='' color='' reset='' extra line_color line_reset locale
+	local color
 	local current=unknown latest=unknown status='Update check failed' detail='Git is unavailable'
-	local repo branch remote ref result current_hash remote_hash dirty='' size ancestry filters
+	local repo branch remote ref result current_hash remote_hash dirty='' ancestry filters
 	local GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 	export GIT_NO_REPLACE_OBJECTS GIT_GRAFT_FILE
-	if [[ -t 1 ]]; then
-		size=$(stty size <&1 2>/dev/null) || size=''
-		[[ ${size##* } =~ ^[0-9]+$ ]] && width=${size##* }
-	fi
-	if [[ ${COLUMNS:-} =~ ^[0-9]+$ && ${COLUMNS} -gt 0 ]]; then width=$COLUMNS; fi
-	(( width > 76 )) && width=76
-	if (( width < 5 )); then inner=$width; else inner=$((width - 4)); fi
 	if command -v git >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
 		detail='Not in a Git checkout'
 		repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || repo=''
@@ -144,59 +202,31 @@ show_header() {
 	elif command -v git >/dev/null 2>&1; then
 		detail='timeout command unavailable; check skipped'
 	fi
-	if [[ -t 1 && ${TERM:-} != dumb && $width -ge 8 ]]; then
-		case $status in
-			'Up to date') color=$'\033[32m'; icon='🟢 ' ;;
-			'Update available') color=$'\033[33m'; icon='🟡 ' ;;
-			'Update check failed') color=$'\033[31m'; icon='🔴 ' ;;
-			*) color=$'\033[33m'; icon='🟡 ' ;;
-		esac
-		locale=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
-		[[ ${locale,,} == *utf-8* || ${locale,,} == *utf8* ]] || icon=''
-		if [[ -z ${NO_COLOR+x} ]]; then reset=$'\033[0m'; else color=''; fi
-	fi
-	if (( width >= 5 )); then
-		printf -v border '%*s' "$((width - 2))" ''
-		border=${border// /-}
-		printf '+%s+\n' "$border"
-	fi
-	for text in 'SAMBA / TAILSCALE' 'Author: Ripax (repository: Ripax)' "Current: $current (checkout)" "Latest:  $latest" "Status: $icon$status" "$detail"; do
-		line_color='' line_reset=''
-		if [[ $text == 'Status: '* ]]; then line_color=$color; line_reset=$reset; fi
-		while [[ -n $text ]]; do
-			part=${text:0:inner}
-			if (( ${#text} > inner )) && [[ $part == *' '* && ${text:inner:1} != ' ' && ${part% *} != '' ]]; then
-				part=${part% *}
-			fi
-			extra=0
-			[[ $part == *'🟢'* || $part == *'🟡'* || $part == *'🔴'* ]] && extra=1
-			if (( ${#part} + extra > inner )); then
-				part=${part:0:inner-1}
-				extra=0
-				[[ $part == *'🟢'* || $part == *'🟡'* || $part == *'🔴'* ]] && extra=1
-			fi
-			text=${text:${#part}}
-			text=${text#"${text%%[! ]*}"}
-			if (( width < 5 )); then
-				printf '%s\n' "$part"
-			else
-				printf -v pad '%*s' "$((inner - ${#part} - extra))" ''
-				printf '| %s%s%s%s |\n' "$line_color" "$part" "$line_reset" "$pad"
-			fi
-		done
-	done
-	if (( width >= 5 )); then printf '+%s+\n' "$border"; fi
+	case $status in
+		'Up to date') color=$ui_good ;;
+		'Update check failed') color=$ui_bad ;;
+		*) color=$ui_warn ;;
+	esac
+	ui_line 'SAMBA / TAILSCALE' "$ui_bold$ui_accent"
+	ui_line 'Author: Ripax (repository: Ripax)' "$ui_dim"
+	ui_line "Current: $current (checkout)"
+	ui_line "Latest:  $latest"
+	ui_line "Status: $status" "$color"
+	ui_line "$detail" "$ui_dim"
 	printf '\n'
 }
 
-show_header
+ui_line 'SAMBA / TAILSCALE' "$ui_bold$ui_accent"
+ui_line 'Author: Ripax (repository: Ripax)' "$ui_dim"
+ui_section 'Preflight status'
 sudo_cmd=()
+blocked=0
 if (( EUID != 0 )); then
-	command -v sudo >/dev/null || { printf 'sudo is required.\n' >&2; exit 1; }
+	if ! command -v sudo >/dev/null; then ui_message 'sudo: unavailable' "$ui_bad"; blocked=1; fi
 	sudo_cmd=(sudo)
 fi
-[[ -r /etc/os-release ]] || die 'Cannot identify the Linux distribution.'
-. /etc/os-release
+manager=unknown
+if [[ -r /etc/os-release ]]; then . /etc/os-release; fi
 case ${ID:-} in
 	arch|manjaro) manager=pacman ;;
 	debian|ubuntu) manager=apt ;;
@@ -205,13 +235,27 @@ case ${ID:-} in
 		*' arch '*) manager=pacman ;;
 		*' debian '*|*' ubuntu '*) manager=apt ;;
 		*' fedora '*|*' rhel '*) manager=dnf ;;
-		*) die 'Supported distributions are Arch, Debian/Ubuntu, and Fedora/RHEL with systemd.' ;;
+		*) manager=unknown ;;
 	   esac ;;
 esac
-command -v systemctl >/dev/null && systemctl list-units --no-legend >/dev/null 2>&1 || die 'A running systemd system is required.'
-command -v ss >/dev/null || die 'The ss command from iproute2 is required.'
-python=$(command -v python3) || die 'Python 3 is required to check Tailscale readiness.'
-ip_cmd=$(command -v ip) || die 'The ip command from iproute2 is required to check Tailscale readiness.'
+ui_message "Distribution: ${PRETTY_NAME:-${ID:-unknown}}; package manager: $manager"
+package_query=''
+package_command=$manager
+case $manager in pacman) package_query=pacman ;; apt) package_query=dpkg-query; package_command=apt-get ;; dnf) package_query=rpm ;; esac
+if [[ -z $package_query ]] || ! command -v "$package_command" >/dev/null || ! command -v "$package_query" >/dev/null; then
+	ui_message 'Package manager or package database tool unavailable; cannot assess dependencies.' "$ui_bad"
+	blocked=1
+fi
+if command -v systemctl >/dev/null && systemctl list-units --no-legend >/dev/null 2>&1; then
+	ui_message 'systemd: running'
+else
+	ui_message 'systemd: unavailable; a running systemd system is required.' "$ui_bad"; blocked=1
+fi
+python=$(command -v python3) || python=''
+ip_cmd=$(command -v ip) || ip_cmd=''
+for required in ss python3 ip; do
+	if ! command -v "$required" >/dev/null; then ui_message "Required command unavailable: $required" "$ui_bad"; blocked=1; fi
+done
 check_targets() {
 	local target
 	for target in "$config" "$unit" "$state"; do
@@ -221,51 +265,290 @@ check_targets() {
 check_listeners() {
 	local listeners
 	listeners=$(ss -H -ltn 'sport = :445') || die 'Cannot inspect TCP port 445; refusing to continue.'
-	[[ -z $listeners ]] || die 'TCP port 445 is already in use; inspect the listener and resolve the conflict before continuing. No existing service was stopped.'
+	[[ -z $listeners ]] || die 'TCP port 445 is already in use; inspect the listener and resolve the conflict before continuing. No existing service was stopped. Inspect with: sudo ss -ltnp '\''sport = :445'\''. Review the owning service before stopping it, then retry.'
 }
+target_conflict=''
+for target in "$config" "$unit" "$state"; do
+	if [[ -e $target || -L $target ]]; then target_conflict=$target; break; fi
+done
+if [[ -n $target_conflict ]]; then
+	ui_message "Setup already exists: $target_conflict; refusing to overwrite." "$ui_bad"; blocked=1
+else
+	ui_message 'Setup files: not present'
+fi
+if command -v ss >/dev/null; then
+	if ! listeners=$(ss -H -ltn 'sport = :445'); then
+		ui_message 'Cannot inspect TCP port 445; refusing to continue.' "$ui_bad"; blocked=1
+	elif [[ -n $listeners ]]; then
+		ui_message "TCP port 445 is already in use. No existing service was stopped. Inspect with: sudo ss -ltnp 'sport = :445'. Review the owning service before stopping it, then retry." "$ui_bad"; blocked=1
+	else
+		ui_message 'TCP port 445: available'
+	fi
+fi
+missing=()
+if [[ -n $package_query ]] && command -v "$package_query" >/dev/null; then
+	for package in samba tailscale; do
+		installed=0
+		case $manager in
+			pacman) pacman -Q "$package" >/dev/null 2>&1 && installed=1 ;;
+			apt) status=$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) && [[ $status == installed ]] && installed=1 ;;
+			dnf) rpm -q "$package" >/dev/null 2>&1 && installed=1 ;;
+		esac
+		if (( installed )); then ui_message "$package: installed"; else ui_message "$package: missing" "$ui_warn"; missing+=("$package"); fi
+	done
+fi
+if [[ " ${missing[*]} " == *' samba '* && $manager != pacman && ${ID:-} != ubuntu ]]; then
+	case $manager in
+		apt) install_hint='sudo apt-get install samba' ;;
+		dnf) install_hint='sudo dnf install samba' ;;
+	esac
+	ui_message "Samba is not installed. This script will not install it: package installation can start a default wildcard listener. Review your distribution's package auto-start behavior and existing configuration before installing manually ($install_hint). Prevent or stop any unintended Samba service and verify port 445 is free, then rerun this script." "$ui_bad"
+	blocked=1
+fi
+if [[ $manager == apt && " ${missing[*]} " == *' tailscale '* ]]; then
+	if command -v apt-cache >/dev/null; then
+		candidate=$(LC_ALL=C apt-cache policy tailscale | awk '/^[[:space:]]*Candidate:/ {print $2; exit}') || candidate=''
+	else
+		candidate=''
+	fi
+	if [[ -z $candidate || $candidate == '(none)' ]]; then
+		ui_message 'No apt candidate for Tailscale. Configure the official Tailscale apt repository and refresh package indexes before retrying: https://tailscale.com/download/linux' "$ui_bad"
+		blocked=1
+	fi
+fi
+if [[ ${ID:-} == ubuntu && " ${missing[*]} " == *' samba '* ]]; then
+	if [[ -e /usr/sbin/policy-rc.d || -L /usr/sbin/policy-rc.d ]]; then
+		ui_message 'Existing /usr/sbin/policy-rc.d conflicts with guarded Samba installation.' "$ui_bad"; blocked=1
+	fi
+	for existing_unit in smbd.service nmbd.service samba-ad-dc.service samba.service; do
+		for existing_mask in /run/systemd/system/$existing_unit /etc/systemd/system/$existing_unit; do
+			if [[ -e $existing_mask || -L $existing_mask ]]; then ui_message "Existing systemd unit or mask: $existing_mask" "$ui_bad"; blocked=1; fi
+		done
+		if [[ $(systemctl is-enabled "$existing_unit" 2>/dev/null || :) == masked* ]]; then
+			ui_message "Existing systemd mask: $existing_unit" "$ui_bad"; blocked=1
+		fi
+	done
+fi
+tailscale_cmd=$(command -v tailscale) || tailscale_cmd=''
+tailscale_ready() {
+	[[ -n $tailscale_cmd && -n $python ]] || return 1
+	"$tailscale_cmd" status --json 2>/dev/null | "$python" -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("BackendState") == "Running" else 1)' >/dev/null 2>&1
+}
+if [[ -z $tailscale_cmd ]]; then
+	ui_message 'Tailscale connection: unavailable (client not found)' "$ui_warn"
+elif tailscale_ready; then
+	ui_message 'Tailscale connection: connected'
+else
+	ui_message 'Tailscale connection: not connected or status unavailable' "$ui_warn"
+fi
+if (( blocked )); then die 'Preflight blocked; resolve the issues above and retry. No changes made.'; fi
+
+ui_section 'Share details'
+ui_message 'A missing absolute path can also be created after confirmation.'
+ui_prompt folder 'Folder to share (name or existing absolute path):' || die 'Cancelled; no changes made.'
+valid_samba_path() {
+	local LC_ALL=C
+	[[ $1 != *[$'%#;\\']* && $1 != *[[:cntrl:]]* && $1 != *[[:space:]] ]]
+}
+valid_samba_path "$folder" || die 'The resolved folder cannot contain control characters, %, #, semicolons, backslashes, or trailing whitespace.'
+new_folder=0
+new_parent=0
+parent_identity=''
+if [[ $folder == /* ]]; then
+	if [[ -d $folder ]]; then
+		IFS= read -r -d '' folder < <(realpath -ze -- "$folder") || die 'Cannot resolve the folder.'
+	else
+		[[ ! -e $folder && ! -L $folder ]] || die 'The path exists but is not a directory.'
+		[[ $folder != *'//'* && $folder != */./* && $folder != */../* && $folder != */. && $folder != */.. && $folder != */ ]] || die 'New absolute paths must be normalized, without empty, dot, or dot-dot components.'
+		new_folder=1
+	fi
+else
+	[[ $folder =~ ^[a-zA-Z0-9_][a-zA-Z0-9._\ -]*$ && $folder != *[[:space:]] ]] || die 'Enter a simple folder name or an existing absolute path; relative paths and traversal are not supported.'
+	folder=/jobs/$folder
+	[[ ! -e $folder && ! -L $folder ]] || die "Folder already exists: $folder. Enter its absolute path to use it without changing ownership."
+	new_folder=1
+fi
+valid_samba_path "$folder" || die 'The resolved folder cannot contain control characters, %, #, semicolons, backslashes, or trailing whitespace.'
+if (( new_folder )); then
+	parent=${folder%/*}
+	[[ -n $parent ]] || parent=/
+	container=$parent
+	missing_parents=()
+	while [[ ! -e $container && ! -L $container ]]; do
+		missing_parents=("$container" "${missing_parents[@]}")
+		container=${container%/*}
+		[[ -n $container ]] || container=/
+	done
+	[[ -d $container && ! -L $container && $(realpath -e -- "$container") == "$container" ]] || die "Existing parent must be a real directory, not a symlink: $container. Inspect its permissions and path before retrying."
+	parent_identity=$(stat -c '%d:%i' -- "$container") || die "Cannot inspect existing parent: $container. Check its permissions."
+	(( ${#missing_parents[@]} == 0 )) || new_parent=1
+fi
+username=''
+ui_prompt username 'Existing Linux username for Samba access:' || die 'Cancelled; no changes made.'
+[[ $username =~ ^[a-z_][a-z0-9_.-]*\$?$ ]] && id "$username" >/dev/null 2>&1 || die 'Enter an existing Linux username using standard lowercase account-name characters.'
+
+tailscale_authorized=0
+if ! tailscale_ready; then
+	ui_section 'Tailscale authorization'
+	ui_message 'Tailscale needs to connect. This can enable/start tailscaled and run tailscale up.' "$ui_warn"
+	ui_message 'Authentication may require a browser sign-in; keep any authentication URL private.'
+	if ! ui_prompt answer 'Allow Tailscale startup and authentication if needed? [y/N]' ||
+		[[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+		die 'Tailscale setup declined. No changes made.'
+	fi
+	tailscale_authorized=1
+fi
+
+ui_section 'Review changes'
+ui_message "Share: $folder"
+ui_message "Linux account: $username"
+if (( new_folder )); then
+	ui_message "Create new directory $folder, owned by $username with mode 700; its parents must allow that user to traverse them."
+	for missing_parent in "${missing_parents[@]}"; do ui_message "Create missing parent $missing_parent with mode 755."; done
+	ui_message 'Existing ancestors must be owned by root or the privileged account and not writable by others unless they have the sticky bit; the staging parent must be owned by the privileged account.'
+	ui_message 'If later setup fails, the new directory remains; inspect it and use its absolute path when retrying.'
+else
+	ui_message 'Existing folder: ownership and permissions will not be changed.'
+fi
+ui_message "Packages to install: ${missing[*]:-none}"
+ui_message "This creates $config, $unit and $state, and enables a dedicated systemd service."
+ui_message 'It does not change the existing Samba configuration or firewall. A running, connected Tailscale installation is required.'
+ui_message "Tailscale startup and authentication authorized: $([[ $tailscale_authorized == 1 ]] && printf yes || printf no)"
+ui_message 'Packages may start services. sudo, package configuration, Tailscale sign-in, and a separate Samba password may prompt during execution.'
+if [[ ${ID:-} == ubuntu && " ${missing[*]} " == *' samba '* ]]; then
+	ui_message 'During apt, a systemwide policy will deny service actions and Samba units will be runtime masked; other package operations may be affected.' "$ui_warn"
+	ui_message 'Interruption, forced termination, or cleanup failure can leave protections behind; inspect /usr/sbin/policy-rc.d, /usr/sbin/.samba-policy-rc.d.* and /run/systemd/system before retrying.' "$ui_warn"
+fi
+answer=''
+ui_prompt answer 'Proceed with these system changes? [y/N]' || die 'Cancelled; no changes made.'
+[[ $answer == [yY] || $answer == [yY][eE][sS] ]] || die 'Cancelled; no changes made.'
+
+show_header
 check_targets
 check_listeners
 
-read -r -p 'Folder to share (existing absolute path): ' folder
-[[ $folder == /* && -d $folder ]] || die 'The folder must be an existing absolute path.'
-folder=$(realpath -e -- "$folder") || die 'Cannot resolve the folder.'
-[[ $folder != *[$'\n\r%#;\\']* && $folder != *[[:space:]] ]] || die 'The resolved folder cannot contain newlines, %, #, semicolons, backslashes, or trailing whitespace.'
-read -r -p 'Existing Linux username for Samba access: ' username
-[[ $username =~ ^[a-z_][a-z0-9_.-]*\$?$ ]] && id "$username" >/dev/null 2>&1 || die 'Enter an existing Linux username using standard lowercase account-name characters.'
+if (( new_folder )); then
+	if ! "${sudo_cmd[@]}" "$python" -c '
+import ctypes, os, pwd, secrets, stat, sys
 
-missing=()
-case $manager in
-	pacman)
-		for package in samba tailscale; do pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package"); done ;;
-	apt)
-		for package in samba tailscale; do
-			status=$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) && [[ $status == installed ]] || missing+=("$package")
-		done ;;
-	dnf)
-		for package in samba tailscale; do rpm -q "$package" >/dev/null 2>&1 || missing+=("$package"); done ;;
-esac
-
-for package in "${missing[@]}"; do
-	if [[ $package == samba && $manager != pacman && ${ID:-} != ubuntu ]]; then
-		case $manager in
-			apt) install_hint='sudo apt-get install samba' ;;
-			dnf) install_hint='sudo dnf install samba' ;;
-		esac
-		die "Samba is not installed. This script will not install it: package installation can start a default wildcard listener. Review your distribution's package auto-start behavior and existing configuration before installing manually ($install_hint). Prevent or stop any unintended Samba service and verify port 445 is free, then rerun this script. No package or service changes were made."
+parent, name, username, new_parent, parent_identity, container = sys.argv[1:]
+new_parent = new_parent == "1"
+stage = None
+parent_fd = None
+stage_fd = None
+stage_info = None
+created = None
+published = False
+child_name = "share"
+staged_dirs = []
+try:
+	account = pwd.getpwnam(username)
+	parent_fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+	ancestor_components = [None] + [part for part in container.split("/") if part]
+	for index, component in enumerate(ancestor_components):
+		if component is not None:
+			next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+			os.close(parent_fd)
+			parent_fd = next_fd
+		info = os.fstat(parent_fd)
+		if index < len(ancestor_components) - 1 and (info.st_uid not in (0, os.geteuid()) or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX)):
+			raise OSError("existing ancestor ownership or permissions are unsafe")
+	parent_info = os.fstat(parent_fd)
+	if os.path.realpath(container) != container:
+		raise OSError("parent directory changed or resolves elsewhere")
+	if parent_info.st_uid != os.geteuid() or (parent_info.st_mode & 0o022 and not parent_info.st_mode & stat.S_ISVTX):
+		raise OSError("staging parent ownership or permissions are unsafe")
+	if parent_identity != "{}:{}".format(parent_info.st_dev, parent_info.st_ino):
+		raise OSError("parent directory changed since confirmation")
+	stage = ".samba-share-" + secrets.token_hex(16)
+	os.mkdir(stage, 0o700, dir_fd=parent_fd)
+	stage_fd = os.open(stage, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+	stage_info = os.fstat(stage_fd)
+	if stage_info.st_uid != os.geteuid() or stat.S_IMODE(stage_info.st_mode) != 0o700:
+		raise OSError("staging directory has unexpected owner or permissions")
+	components = os.path.relpath(parent, container).split(os.sep) if new_parent else []
+	current_fd = stage_fd
+	for component in components[1:]:
+		os.mkdir(component, 0o700, dir_fd=current_fd)
+		next_fd = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
+		staged_dirs.append((current_fd, component, next_fd, os.fstat(next_fd)))
+		os.fchmod(next_fd, 0o755)
+		current_fd = next_fd
+	os.mkdir("share", 0o700, dir_fd=current_fd)
+	folder_fd = os.open("share", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
+	created = os.fstat(folder_fd)
+	os.fchown(folder_fd, account.pw_uid, account.pw_gid)
+	os.fchmod(folder_fd, 0o700)
+	if new_parent:
+		os.fchmod(stage_fd, 0o755)
+	libc = ctypes.CDLL(None, use_errno=True)
+	rename = libc.renameat2
+	rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+	rename.restype = ctypes.c_int
+	if new_parent and name != child_name:
+		if rename(current_fd, os.fsencode(child_name), current_fd, os.fsencode(name), 1) != 0:
+			error = ctypes.get_errno()
+			raise OSError(error, os.strerror(error), name)
+		child_name = name
+	stage_now = os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
+	if (stage_info.st_dev, stage_info.st_ino) != (stage_now.st_dev, stage_now.st_ino):
+		raise OSError("staging directory changed; inspect it manually")
+	source_fd, source, destination = (parent_fd, stage, components[0]) if new_parent else (stage_fd, "share", name)
+	if rename(source_fd, os.fsencode(source), parent_fd, os.fsencode(destination), 1) != 0:
+		error = ctypes.get_errno()
+		raise OSError(error, os.strerror(error), destination)
+	published = True
+	current = os.stat(name, dir_fd=current_fd if new_parent else parent_fd, follow_symlinks=False)
+	parent_now = os.stat(container, follow_symlinks=False)
+	if (created.st_dev, created.st_ino) != (current.st_dev, current.st_ino) or not stat.S_ISDIR(current.st_mode) or (parent_info.st_dev, parent_info.st_ino) != (parent_now.st_dev, parent_now.st_ino):
+		raise OSError("directory or parent changed during creation")
+	if new_parent:
+		parent_now = os.stat(components[0], dir_fd=parent_fd, follow_symlinks=False)
+		if (stage_info.st_dev, stage_info.st_ino) != (parent_now.st_dev, parent_now.st_ino):
+			raise OSError("published parent changed during creation")
+	else:
+		stage_now = os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
+		if (stage_info.st_dev, stage_info.st_ino) != (stage_now.st_dev, stage_now.st_ino):
+			raise OSError("staging directory changed; inspect it manually")
+		os.rmdir(stage, dir_fd=parent_fd)
+	stage = None
+	if os.geteuid() == 0:
+		os.initgroups(username, account.pw_gid)
+		os.setgid(account.pw_gid)
+		os.setuid(account.pw_uid)
+	if os.geteuid() != account.pw_uid or not os.access(os.path.join(parent, name), os.W_OK | os.X_OK, effective_ids=True):
+		raise OSError("selected user cannot traverse the parent and write the new directory")
+except (OSError, KeyError, AttributeError) as error:
+	print("Cannot safely create share directory: {}".format(error), file=sys.stderr)
+	if stage is not None:
+		try:
+			if published and new_parent:
+				stage = None
+			elif stage_info is not None:
+				stage_now = os.stat(stage, dir_fd=parent_fd, follow_symlinks=False)
+				if (stage_info.st_dev, stage_info.st_ino) != (stage_now.st_dev, stage_now.st_ino):
+					raise OSError("staging directory identity changed")
+				if created is not None and not published:
+					child = os.stat(child_name, dir_fd=current_fd, follow_symlinks=False)
+					if (created.st_dev, created.st_ino) != (child.st_dev, child.st_ino):
+						raise OSError("staged child identity changed")
+					os.rmdir(child_name, dir_fd=current_fd)
+				for owner_fd, component, directory_fd, info in reversed(staged_dirs):
+					now = os.stat(component, dir_fd=owner_fd, follow_symlinks=False)
+					if (info.st_dev, info.st_ino) != (now.st_dev, now.st_ino):
+						raise OSError("staged parent identity changed")
+					os.rmdir(component, dir_fd=owner_fd)
+				os.rmdir(stage, dir_fd=parent_fd)
+				stage = None
+		except OSError as cleanup_error:
+			print("Staging cleanup failed: {}".format(cleanup_error), file=sys.stderr)
+		if stage is not None:
+			print("Inspect staging directory {}/{} before removing it.".format(container, stage), file=sys.stderr)
+	sys.exit(1)
+' "$parent" "${folder##*/}" "$username" "$new_parent" "$parent_identity" "$container"; then
+		die "Directory creation failed. Inspect $folder and its parent permissions; existing directories were not changed. If a new directory remains, inspect it before using its absolute path to retry."
 	fi
-done
-
-printf '\nShare: %s\nLinux account: %s\n' "$folder" "$username"
-printf 'Packages to install: %s\n' "${missing[*]:-none}"
-printf 'This creates %s, %s and %s, and enables a dedicated systemd service.\n' "$config" "$unit" "$state"
-printf 'It does not change the existing Samba configuration or firewall. A running, connected Tailscale installation is required.\n'
-printf 'Installing packages can start their services; Tailscale startup and authentication require separate confirmation.\n'
-if [[ ${ID:-} == ubuntu && " ${missing[*]} " == *' samba '* ]]; then
-	printf 'During apt, a systemwide policy will deny service actions and Samba units will be runtime masked; other package operations may be affected.\n'
-	printf 'Interruption, forced termination, or cleanup failure can leave protections behind; inspect /usr/sbin/policy-rc.d, /usr/sbin/.samba-policy-rc.d.* and /run/systemd/system before retrying.\n'
 fi
-read -r -p 'Proceed with these system changes? [y/N] ' answer
-[[ $answer == [yY] || $answer == [yY][eE][sS] ]] || die 'Cancelled; no changes made.'
 
 guarded_apt() (
 	set -euo pipefail
@@ -342,12 +625,13 @@ guarded_apt() (
 	for unit in "${units[@]}"; do
 		[[ $(systemctl show --property=LoadState --value "$unit") == masked ]] || { printf 'Systemd did not load the mask for %s; apt was not run.\n' "$unit" >&2; exit 1; }
 	done
-	apt-get install -- "$@"
+	apt-get install -y -- "$@"
 )
 
 if ((${#missing[@]})); then
+	ui_section 'Installing packages'
 	case $manager in
-		pacman) "${sudo_cmd[@]}" pacman -S --needed -- "${missing[@]}" ;;
+		pacman) "${sudo_cmd[@]}" pacman -S --needed --noconfirm -- "${missing[@]}" ;;
 		apt)
 			if [[ " ${missing[*]} " == *' tailscale '* ]]; then
 				candidate=$(LC_ALL=C apt-cache policy tailscale | awk '/^[[:space:]]*Candidate:/ {print $2; exit}') || candidate=
@@ -359,24 +643,17 @@ if ((${#missing[@]})); then
 					die 'Guarded apt installation or cleanup failed; inspect the errors above and package state before retrying. For Tailscale package errors, check the official repository and package indexes: https://tailscale.com/download/linux'
 				fi
 			else
-				"${sudo_cmd[@]}" apt-get install -- "${missing[@]}" || die 'apt installation failed. Check package indexes and the official Tailscale repository for your release: https://tailscale.com/download/linux'
+				"${sudo_cmd[@]}" apt-get install -y -- "${missing[@]}" || die 'apt installation failed. Check package indexes and the official Tailscale repository for your release: https://tailscale.com/download/linux'
 			fi ;;
-		dnf) "${sudo_cmd[@]}" dnf install -- "${missing[@]}" ;;
+		dnf) "${sudo_cmd[@]}" dnf install -y -- "${missing[@]}" ;;
 	esac
 fi
 
 check_listeners
 tailscale_cmd=$(command -v tailscale) || die 'Tailscale is unavailable. Install it from the official Tailscale repository for your distribution.'
-tailscale_ready() {
-	"$tailscale_cmd" status --json 2>/dev/null | "$python" -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("BackendState") == "Running" else 1)' >/dev/null 2>&1
-}
 if ! tailscale_ready; then
-	printf 'Tailscale is not connected. Enabling and starting tailscaled and running tailscale up changes system state.\n'
-	printf 'Authentication may require opening a browser and signing in; keep any authentication URL private.\n'
-	if ! read -r -p 'Enable/start tailscaled and run tailscale up interactively? [y/N] ' answer ||
-		[[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
-		die 'Tailscale setup declined. Start and authenticate Tailscale manually, then rerun this script.'
-	fi
+	ui_section 'Tailscale connection'
+	(( tailscale_authorized )) || die 'Tailscale disconnected after review. Connect it manually or rerun to authorize setup.'
 	"${sudo_cmd[@]}" systemctl enable --now tailscaled.service || die 'Could not enable/start tailscaled; inspect systemctl status tailscaled and journalctl -u tailscaled, then retry.'
 	"${sudo_cmd[@]}" "$tailscale_cmd" up || die 'tailscale up failed; check the authentication prompt and tailscaled logs, then run tailscale up manually and retry.'
 	tailscale_ready || die 'Tailscale is still not running. Check systemctl status tailscaled and tailscale status, then retry.'
@@ -441,19 +718,21 @@ printf '%s\n' \
 	'[Install]' \
 	'WantedBy=multi-user.target' > "$temp/service"
 
-printf 'Creating isolated Samba state and configuration. If setup is interrupted, remove the listed files and state directory before retrying.\n'
+ui_section 'Configure Samba'
+ui_message 'Creating isolated Samba state and configuration. If setup is interrupted, remove the listed files and state directory before retrying.'
 check_listeners
 check_targets
 "${sudo_cmd[@]}" install -d -m 700 "$state/private" "$state/state" "$state/cache" "$state/lock" "$state/run"
 "${sudo_cmd[@]}" install -d -m 755 /etc/samba
 "${sudo_cmd[@]}" install -m 600 "$temp/smb.conf" "$config"
-printf 'Set a separate Samba password for %s when prompted.\n' "$username"
+ui_message "Set a separate Samba password for $username when prompted." "$ui_warn"
 "${sudo_cmd[@]}" smbpasswd -c "$config" -a "$username"
 "${sudo_cmd[@]}" install -m 644 "$temp/service" "$unit"
 "${sudo_cmd[@]}" systemctl daemon-reload
 "${sudo_cmd[@]}" systemctl enable --now samba-tailscale.service || die 'The Samba service did not start; inspect journalctl -u samba-tailscale.service. Installed files remain, and systemd may retry.'
 systemctl is-active --quiet samba-tailscale.service || die 'The Samba service is not active; inspect journalctl -u samba-tailscale.service. Installed files remain, and systemd may retry.'
 
-printf '\nConnect your phone to the same tailnet and open smb://%s/Phone in an SMB file manager.\n' "$ip"
-printf 'Sign in as %s with the Samba password. Folder and parent-directory permissions must allow that Linux account access.\n' "$username"
-printf 'Tailscale access rules and the host firewall must allow TCP 445. If the Tailscale IP changes, update the service configuration.\n'
+ui_section 'Share ready'
+ui_message "Connect your phone to the same tailnet and open smb://$ip/Phone in an SMB file manager." "$ui_good"
+ui_message "Sign in as $username with the Samba password. Folder and parent-directory permissions must allow that Linux account access."
+ui_message 'Tailscale access rules and the host firewall must allow TCP 445. If the Tailscale IP changes, update the service configuration.'
