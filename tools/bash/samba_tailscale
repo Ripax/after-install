@@ -1,0 +1,459 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+config=/etc/samba/smb-tailscale.conf
+unit=/etc/systemd/system/samba-tailscale.service
+state=/var/lib/samba-tailscale
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+if [[ ${1:-} == --help ]]; then
+	printf 'Usage: bash %s\n' "$0"
+	printf 'Create an authenticated Samba share on the local Tailscale IPv4 address.\n'
+	exit 0
+fi
+[[ $# == 0 ]] || die 'No arguments are supported; use --help for usage.'
+
+remote_refs() (
+	local repo=$1 remote=$2 ref=$3 url
+	url=$(timeout -k 1s 3s git -C "$repo" remote get-url -- "$remote" 2>/dev/null) || return 1
+	[[ -n $url && $url != *$'\n'* ]] || return 1
+	unset GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_INDEX_FILE GIT_SHALLOW_FILE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+	export GIT_DIR=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+	export GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=3'
+	export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh GIT_NO_LAZY_FETCH=1
+	timeout -k 1s 5s git -C "$repo" -c credential.helper= -c credential.interactive=never ls-remote --exit-code --refs -- "$url" "$ref" 2>/dev/null
+)
+
+remote_relationship() (
+	local repo=$1 remote=$2 ref=$3 current_hash=$4 remote_hash=$5
+	local objects url temp format shallow result first second
+	objects=$(timeout -k 1s 3s git -C "$repo" rev-parse --path-format=absolute --git-path objects 2>/dev/null) || return 1
+	[[ $objects == /* && $objects != *[:$'\n\r"\\']* ]] || return 1
+	url=$(timeout -k 1s 3s git -C "$repo" remote get-url -- "$remote" 2>/dev/null) || return 1
+	[[ -n $url && $url != *$'\n'* ]] || return 1
+	shallow=$(timeout -k 1s 3s git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null) || return 1
+	temp=$(mktemp -d) || return 1
+	trap 'rm -rf -- "$temp"' EXIT
+	trap 'exit 1' HUP INT TERM
+	unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_INDEX_FILE GIT_SHALLOW_FILE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_TEMPLATE_DIR GIT_GRAFT_FILE GIT_REPLACE_REF_BASE
+	export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+	export GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=3'
+	export GIT_ALLOW_PROTOCOL=file:git:http:https:ssh GIT_NO_LAZY_FETCH=1
+	format=sha1
+	[[ ${#current_hash} != 64 ]] || format=sha256
+	timeout -k 1s 3s git -c init.templateDir= init --bare --object-format="$format" -q "$temp/git" 2>/dev/null || return 1
+	export GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects
+	(
+		ulimit -f 32768 || exit 1
+		timeout -k 1s 10s git -C "$repo" --git-dir="$temp/git" -c credential.helper= -c credential.interactive=never -c core.hooksPath=/dev/null -c gc.auto=0 fetch --no-tags --no-recurse-submodules --no-auto-maintenance --depth=128 --filter=blob:none -- "$url" "$ref" >/dev/null 2>&1
+	) || return 1
+	result=$(timeout -k 1s 3s git --git-dir="$temp/git" rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || return 1
+	[[ $result == "$remote_hash" ]] || return 1
+	if timeout -k 1s 3s git --git-dir="$temp/git" merge-base --is-ancestor "$current_hash" "$remote_hash" 2>/dev/null; then
+		printf '%s\n' 'Update available'; return
+	else
+		first=$?
+	fi
+	if timeout -k 1s 3s git --git-dir="$temp/git" merge-base --is-ancestor "$remote_hash" "$current_hash" 2>/dev/null; then
+		printf '%s\n' 'Local ahead'; return
+	else
+		second=$?
+	fi
+	if (( first == 1 && second == 1 )) && [[ $shallow == false && ! -s $temp/git/shallow ]]; then
+		printf '%s\n' 'Diverged'
+	else
+		return 1
+	fi
+)
+
+show_header() {
+	local width=80 inner border text part pad icon='' color='' reset='' extra line_color line_reset locale
+	local current=unknown latest=unknown status='Update check failed' detail='Git is unavailable'
+	local repo branch remote ref result current_hash remote_hash dirty='' size ancestry filters
+	local GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
+	export GIT_NO_REPLACE_OBJECTS GIT_GRAFT_FILE
+	if [[ -t 1 ]]; then
+		size=$(stty size <&1 2>/dev/null) || size=''
+		[[ ${size##* } =~ ^[0-9]+$ ]] && width=${size##* }
+	fi
+	if [[ ${COLUMNS:-} =~ ^[0-9]+$ && ${COLUMNS} -gt 0 ]]; then width=$COLUMNS; fi
+	(( width > 76 )) && width=76
+	if (( width < 5 )); then inner=$width; else inner=$((width - 4)); fi
+	if command -v git >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+		detail='Not in a Git checkout'
+		repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || repo=''
+		if [[ -n $repo ]] && result=$(timeout -k 1s 3s git -C "$repo" rev-parse --verify HEAD 2>/dev/null) && [[ $result =~ ^[0-9a-fA-F]{40,64}$ ]]; then
+			current_hash=$result
+			current=${current_hash:0:12}
+			detail='No configured upstream branch'
+			branch=$(timeout -k 1s 3s git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=''
+			remote=$(timeout -k 1s 3s git -C "$repo" config --get "branch.$branch.remote" 2>/dev/null) || remote=''
+			ref=$(timeout -k 1s 3s git -C "$repo" config --get "branch.$branch.merge" 2>/dev/null) || ref=''
+			filters=0
+			timeout -k 1s 3s git -C "$repo" config --name-only --get-regexp '^filter\..*\.(clean|process)$' >/dev/null 2>&1 || filters=$?
+			if (( filters == 1 )) && result=$(GIT_OPTIONAL_LOCKS=0 timeout -k 1s 3s git --no-lazy-fetch -C "$repo" -c core.fsmonitor=false status --porcelain --untracked-files=normal --ignore-submodules=all 2>/dev/null); then
+				[[ -z $result ]] || dirty='; local changes present'
+			else
+				dirty='; local changes unknown'
+			fi
+			if [[ -n $remote && $remote != . && $ref == refs/heads/* ]]; then
+				detail='Remote unavailable or timed out'
+				if result=$(remote_refs "$repo" "$remote" "$ref"); then
+					remote_hash=${result%%$'\t'*}
+					if [[ $remote_hash =~ ^[0-9a-fA-F]{40,64}$ && $result == "$remote_hash"$'\t'"$ref" ]]; then
+						latest=${remote_hash:0:12}
+						detail="Commit relationship unknown$dirty"
+						if [[ $remote_hash == "$current_hash" ]]; then
+							status='Up to date'; detail="Commits match$dirty"
+						elif timeout -k 1s 3s git --no-lazy-fetch -C "$repo" cat-file -e "$remote_hash^{commit}" 2>/dev/null; then
+							if timeout -k 1s 3s git --no-lazy-fetch -C "$repo" merge-base --is-ancestor HEAD "$remote_hash" 2>/dev/null; then
+								status='Update available'; detail="Remote is ahead$dirty"
+							else
+								ancestry=$?
+								if (( ancestry == 1 )); then
+									if timeout -k 1s 3s git --no-lazy-fetch -C "$repo" merge-base --is-ancestor "$remote_hash" HEAD 2>/dev/null; then
+										status='Local ahead'; detail="Local commit is ahead$dirty"
+									else
+										ancestry=$?
+										if (( ancestry == 1 )) && [[ $(timeout -k 1s 3s git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null) == false ]]; then
+											status='Diverged'; detail="Commits diverged$dirty"
+										else
+											status='Not established'
+										fi
+									fi
+								else
+									status='Not established'
+								fi
+							fi
+						else
+							status='Not established'
+							if result=$(remote_relationship "$repo" "$remote" "$ref" "$current_hash" "$remote_hash"); then
+								status=$result
+								case $status in
+									'Update available') detail="Remote is ahead$dirty" ;;
+									'Local ahead') detail="Local commit is ahead$dirty" ;;
+									'Diverged') detail="Commits diverged$dirty" ;;
+								esac
+							fi
+						fi
+					fi
+				fi
+			fi
+		fi
+	elif command -v git >/dev/null 2>&1; then
+		detail='timeout command unavailable; check skipped'
+	fi
+	if [[ -t 1 && ${TERM:-} != dumb && $width -ge 8 ]]; then
+		case $status in
+			'Up to date') color=$'\033[32m'; icon='🟢 ' ;;
+			'Update available') color=$'\033[33m'; icon='🟡 ' ;;
+			'Update check failed') color=$'\033[31m'; icon='🔴 ' ;;
+			*) color=$'\033[33m'; icon='🟡 ' ;;
+		esac
+		locale=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+		[[ ${locale,,} == *utf-8* || ${locale,,} == *utf8* ]] || icon=''
+		if [[ -z ${NO_COLOR+x} ]]; then reset=$'\033[0m'; else color=''; fi
+	fi
+	if (( width >= 5 )); then
+		printf -v border '%*s' "$((width - 2))" ''
+		border=${border// /-}
+		printf '+%s+\n' "$border"
+	fi
+	for text in 'SAMBA / TAILSCALE' 'Author: Ripax (repository: Ripax)' "Current: $current (checkout)" "Latest:  $latest" "Status: $icon$status" "$detail"; do
+		line_color='' line_reset=''
+		if [[ $text == 'Status: '* ]]; then line_color=$color; line_reset=$reset; fi
+		while [[ -n $text ]]; do
+			part=${text:0:inner}
+			if (( ${#text} > inner )) && [[ $part == *' '* && ${text:inner:1} != ' ' && ${part% *} != '' ]]; then
+				part=${part% *}
+			fi
+			extra=0
+			[[ $part == *'🟢'* || $part == *'🟡'* || $part == *'🔴'* ]] && extra=1
+			if (( ${#part} + extra > inner )); then
+				part=${part:0:inner-1}
+				extra=0
+				[[ $part == *'🟢'* || $part == *'🟡'* || $part == *'🔴'* ]] && extra=1
+			fi
+			text=${text:${#part}}
+			text=${text#"${text%%[! ]*}"}
+			if (( width < 5 )); then
+				printf '%s\n' "$part"
+			else
+				printf -v pad '%*s' "$((inner - ${#part} - extra))" ''
+				printf '| %s%s%s%s |\n' "$line_color" "$part" "$line_reset" "$pad"
+			fi
+		done
+	done
+	if (( width >= 5 )); then printf '+%s+\n' "$border"; fi
+	printf '\n'
+}
+
+show_header
+sudo_cmd=()
+if (( EUID != 0 )); then
+	command -v sudo >/dev/null || { printf 'sudo is required.\n' >&2; exit 1; }
+	sudo_cmd=(sudo)
+fi
+[[ -r /etc/os-release ]] || die 'Cannot identify the Linux distribution.'
+. /etc/os-release
+case ${ID:-} in
+	arch|manjaro) manager=pacman ;;
+	debian|ubuntu) manager=apt ;;
+	fedora|rhel) manager=dnf ;;
+	*) case " ${ID_LIKE:-} " in
+		*' arch '*) manager=pacman ;;
+		*' debian '*|*' ubuntu '*) manager=apt ;;
+		*' fedora '*|*' rhel '*) manager=dnf ;;
+		*) die 'Supported distributions are Arch, Debian/Ubuntu, and Fedora/RHEL with systemd.' ;;
+	   esac ;;
+esac
+command -v systemctl >/dev/null && systemctl list-units --no-legend >/dev/null 2>&1 || die 'A running systemd system is required.'
+command -v ss >/dev/null || die 'The ss command from iproute2 is required.'
+python=$(command -v python3) || die 'Python 3 is required to check Tailscale readiness.'
+ip_cmd=$(command -v ip) || die 'The ip command from iproute2 is required to check Tailscale readiness.'
+check_targets() {
+	local target
+	for target in "$config" "$unit" "$state"; do
+		[[ ! -e $target && ! -L $target ]] || die "Existing Tailscale Samba files found; refusing to overwrite $target."
+	done
+}
+check_listeners() {
+	local listeners
+	listeners=$(ss -H -ltn 'sport = :445') || die 'Cannot inspect TCP port 445; refusing to continue.'
+	[[ -z $listeners ]] || die 'TCP port 445 is already in use; inspect the listener and resolve the conflict before continuing. No existing service was stopped.'
+}
+check_targets
+check_listeners
+
+read -r -p 'Folder to share (existing absolute path): ' folder
+[[ $folder == /* && -d $folder ]] || die 'The folder must be an existing absolute path.'
+folder=$(realpath -e -- "$folder") || die 'Cannot resolve the folder.'
+[[ $folder != *[$'\n\r%#;\\']* && $folder != *[[:space:]] ]] || die 'The resolved folder cannot contain newlines, %, #, semicolons, backslashes, or trailing whitespace.'
+read -r -p 'Existing Linux username for Samba access: ' username
+[[ $username =~ ^[a-z_][a-z0-9_.-]*\$?$ ]] && id "$username" >/dev/null 2>&1 || die 'Enter an existing Linux username using standard lowercase account-name characters.'
+
+missing=()
+case $manager in
+	pacman)
+		for package in samba tailscale; do pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package"); done ;;
+	apt)
+		for package in samba tailscale; do
+			status=$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) && [[ $status == installed ]] || missing+=("$package")
+		done ;;
+	dnf)
+		for package in samba tailscale; do rpm -q "$package" >/dev/null 2>&1 || missing+=("$package"); done ;;
+esac
+
+for package in "${missing[@]}"; do
+	if [[ $package == samba && $manager != pacman && ${ID:-} != ubuntu ]]; then
+		case $manager in
+			apt) install_hint='sudo apt-get install samba' ;;
+			dnf) install_hint='sudo dnf install samba' ;;
+		esac
+		die "Samba is not installed. This script will not install it: package installation can start a default wildcard listener. Review your distribution's package auto-start behavior and existing configuration before installing manually ($install_hint). Prevent or stop any unintended Samba service and verify port 445 is free, then rerun this script. No package or service changes were made."
+	fi
+done
+
+printf '\nShare: %s\nLinux account: %s\n' "$folder" "$username"
+printf 'Packages to install: %s\n' "${missing[*]:-none}"
+printf 'This creates %s, %s and %s, and enables a dedicated systemd service.\n' "$config" "$unit" "$state"
+printf 'It does not change the existing Samba configuration or firewall. A running, connected Tailscale installation is required.\n'
+printf 'Installing packages can start their services; Tailscale startup and authentication require separate confirmation.\n'
+if [[ ${ID:-} == ubuntu && " ${missing[*]} " == *' samba '* ]]; then
+	printf 'During apt, a systemwide policy will deny service actions and Samba units will be runtime masked; other package operations may be affected.\n'
+	printf 'Interruption, forced termination, or cleanup failure can leave protections behind; inspect /usr/sbin/policy-rc.d, /usr/sbin/.samba-policy-rc.d.* and /run/systemd/system before retrying.\n'
+fi
+read -r -p 'Proceed with these system changes? [y/N] ' answer
+[[ $answer == [yY] || $answer == [yY][eE][sS] ]] || die 'Cancelled; no changes made.'
+
+guarded_apt() (
+	set -euo pipefail
+	local policy=/usr/sbin/policy-rc.d runtime=/run/systemd/system persistent=/etc/systemd/system
+	local temporary='' unit mask identity status=0 cleanup_status=0
+	local -a units=(smbd.service nmbd.service samba-ad-dc.service samba.service) masks=() identities=()
+	cleanup() {
+		local index
+		trap '' HUP INT TERM
+		for index in "${!masks[@]}"; do
+			mask=${masks[index]}
+			if [[ $(stat -c '%d:%i' -- "$mask" 2>/dev/null || :) == "${identities[index]}" && -L $mask ]]; then
+				rm -- "$mask" || cleanup_status=1
+			else
+				printf 'Runtime mask changed; inspect it manually: %s\n' "$mask" >&2
+				cleanup_status=1
+			fi
+		done
+		if ((${#masks[@]})); then systemctl daemon-reload || cleanup_status=1; fi
+		if [[ -n $temporary ]]; then
+			if [[ $policy -ef $temporary ]]; then
+				rm -- "$policy" || cleanup_status=1
+			elif [[ -e $policy || -L $policy ]]; then
+				printf 'Policy changed; inspect it manually: %s\n' "$policy" >&2
+				cleanup_status=1
+			fi
+			rm -f -- "$temporary" || cleanup_status=1
+		fi
+		if ((cleanup_status)); then
+			printf 'Temporary protection cleanup failed; inspect %s and %s manually.\n' "$policy" "$runtime" >&2
+			return 1
+		fi
+	}
+	finish() {
+		status=$?
+		trap - EXIT
+		cleanup || status=1
+		exit "$status"
+	}
+	trap finish EXIT
+	trap 'exit 129' HUP
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	[[ ! -e $policy && ! -L $policy ]] || { printf 'Existing %s; review and remove it yourself only when appropriate, then retry.\n' "$policy" >&2; exit 1; }
+	for unit in "${units[@]}"; do
+		for mask in "$persistent/$unit" "$runtime/$unit"; do
+			[[ ! -e $mask && ! -L $mask ]] || { printf 'Existing systemd unit or mask %s; review it and resolve the conflict before retrying.\n' "$mask" >&2; exit 1; }
+		done
+		case $(systemctl is-enabled "$unit" 2>/dev/null || :) in
+			masked*) printf 'Existing systemd mask for %s; review it before retrying.\n' "$unit" >&2; exit 1 ;;
+		esac
+	done
+	trap '' HUP INT TERM
+	temporary=$(mktemp /usr/sbin/.samba-policy-rc.d.XXXXXXXX) || exit 1
+	trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+	printf '#!/bin/sh\nexit 101\n' > "$temporary"
+	chmod 755 "$temporary"
+	ln -T -- "$temporary" "$policy" || { printf 'Cannot install policy without overwriting %s.\n' "$policy" >&2; exit 1; }
+	for unit in "${units[@]}"; do
+		mask=$runtime/$unit
+		trap '' HUP INT TERM
+		if ln -sT -- /dev/null "$mask"; then
+			masks+=("$mask")
+			identity=$(stat -c '%d:%i' -- "$mask") || identity=unknown
+			identities+=("$identity")
+			[[ $identity != unknown ]] || { printf 'Cannot identify runtime mask %s.\n' "$mask" >&2; exit 1; }
+		else
+			printf 'Cannot install runtime mask %s without overwriting existing state.\n' "$mask" >&2
+			exit 1
+		fi
+		trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+	done
+	systemctl daemon-reload || { printf 'Could not load Samba runtime masks; apt was not run.\n' >&2; exit 1; }
+	for unit in "${units[@]}"; do
+		[[ $(systemctl show --property=LoadState --value "$unit") == masked ]] || { printf 'Systemd did not load the mask for %s; apt was not run.\n' "$unit" >&2; exit 1; }
+	done
+	apt-get install -- "$@"
+)
+
+if ((${#missing[@]})); then
+	case $manager in
+		pacman) "${sudo_cmd[@]}" pacman -S --needed -- "${missing[@]}" ;;
+		apt)
+			if [[ " ${missing[*]} " == *' tailscale '* ]]; then
+				candidate=$(LC_ALL=C apt-cache policy tailscale | awk '/^[[:space:]]*Candidate:/ {print $2; exit}') || candidate=
+				[[ -n $candidate && $candidate != '(none)' ]] || die 'No apt candidate for Tailscale. Configure the official Tailscale apt repository for this Ubuntu/Debian release, refresh package indexes, and retry: https://tailscale.com/download/linux'
+			fi
+			if [[ ${ID:-} == ubuntu && " ${missing[*]} " == *' samba '* ]]; then
+				if ! "${sudo_cmd[@]}" bash -c "$(declare -f guarded_apt); guarded_apt \"\$@\"" -- "${missing[@]}"; then
+					check_listeners
+					die 'Guarded apt installation or cleanup failed; inspect the errors above and package state before retrying. For Tailscale package errors, check the official repository and package indexes: https://tailscale.com/download/linux'
+				fi
+			else
+				"${sudo_cmd[@]}" apt-get install -- "${missing[@]}" || die 'apt installation failed. Check package indexes and the official Tailscale repository for your release: https://tailscale.com/download/linux'
+			fi ;;
+		dnf) "${sudo_cmd[@]}" dnf install -- "${missing[@]}" ;;
+	esac
+fi
+
+check_listeners
+tailscale_cmd=$(command -v tailscale) || die 'Tailscale is unavailable. Install it from the official Tailscale repository for your distribution.'
+tailscale_ready() {
+	"$tailscale_cmd" status --json 2>/dev/null | "$python" -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("BackendState") == "Running" else 1)' >/dev/null 2>&1
+}
+if ! tailscale_ready; then
+	printf 'Tailscale is not connected. Enabling and starting tailscaled and running tailscale up changes system state.\n'
+	printf 'Authentication may require opening a browser and signing in; keep any authentication URL private.\n'
+	if ! read -r -p 'Enable/start tailscaled and run tailscale up interactively? [y/N] ' answer ||
+		[[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+		die 'Tailscale setup declined. Start and authenticate Tailscale manually, then rerun this script.'
+	fi
+	"${sudo_cmd[@]}" systemctl enable --now tailscaled.service || die 'Could not enable/start tailscaled; inspect systemctl status tailscaled and journalctl -u tailscaled, then retry.'
+	"${sudo_cmd[@]}" "$tailscale_cmd" up || die 'tailscale up failed; check the authentication prompt and tailscaled logs, then run tailscale up manually and retry.'
+	tailscale_ready || die 'Tailscale is still not running. Check systemctl status tailscaled and tailscale status, then retry.'
+fi
+ip=$("$tailscale_cmd" ip -4 2>/dev/null) || die 'Tailscale has no IPv4 address. Check tailscale status and retry.'
+if [[ ! $ip =~ ^100\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] ||
+	(( 10#${BASH_REMATCH[1]:-0} < 64 || 10#${BASH_REMATCH[1]:-0} > 127 ||
+	   10#${BASH_REMATCH[2]:-0} > 255 || 10#${BASH_REMATCH[3]:-0} > 255 )); then
+	die 'Could not obtain a valid Tailscale IPv4 address. Connect Tailscale and retry.'
+fi
+addresses=$("$ip_cmd" -4 -o address show dev tailscale0 to "$ip/32" 2>/dev/null) || die 'Cannot inspect tailscale0. A running Tailscale kernel interface named tailscale0 is required.'
+[[ $addresses == *"inet $ip/"* ]] || die 'The Tailscale IPv4 address is not present on tailscale0. Check the interface and retry.'
+smbd=$(command -v smbd) || die 'smbd was not found after package installation.'
+command -v testparm >/dev/null && command -v smbpasswd >/dev/null || die 'Samba tools testparm and smbpasswd are required.'
+
+temp=$(mktemp -d)
+trap 'rm -rf -- "$temp"' EXIT
+write_config() {
+local state_dir=$1
+printf '%s\n' \
+	'[global]' \
+	'    server role = standalone server' \
+	'    security = user' \
+	'    map to guest = Never' \
+	'    server min protocol = SMB2_02' \
+	"    interfaces = $ip/32" \
+	'    bind interfaces only = yes' \
+	'    hosts allow = 100.64.0.0/255.192.0.0' \
+	'    hosts deny = 0.0.0.0/0' \
+	"    private dir = $state_dir/private" \
+	"    state directory = $state_dir/state" \
+	"    cache directory = $state_dir/cache" \
+	"    lock directory = $state_dir/lock" \
+	"    pid directory = $state_dir/run" \
+	'    disable netbios = yes' \
+	'    smb ports = 445' \
+	'' \
+	'[Phone]' \
+	"    path = $folder" \
+	"    valid users = $username" \
+	'    guest ok = no' \
+	'    read only = no'
+}
+mkdir -p "$temp/validation"/{private,state,cache,lock,run}
+write_config "$temp/validation" > "$temp/validation.conf"
+write_config "$state" > "$temp/smb.conf"
+testparm -s "$temp/validation.conf" >/dev/null || die 'Samba rejected the generated configuration; no configuration files were installed.'
+printf '%s\n' \
+	'[Unit]' \
+	'Description=Samba file share on Tailscale' \
+	'After=network-online.target tailscaled.service' \
+	'Wants=network-online.target tailscaled.service' \
+	'StartLimitIntervalSec=0' \
+	'' \
+	'[Service]' \
+	'Type=simple' \
+	"ExecStartPre=$python -c 'import json, subprocess, sys; status = json.loads(subprocess.check_output([\"$tailscale_cmd\", \"status\", \"--json\"], stderr=subprocess.DEVNULL)); addresses = subprocess.check_output([\"$ip_cmd\", \"-4\", \"-o\", \"address\", \"show\", \"dev\", \"tailscale0\", \"to\", \"$ip/32\"], stderr=subprocess.DEVNULL, text=True); sys.exit(0 if status.get(\"BackendState\") == \"Running\" and \"$ip\" in status.get(\"TailscaleIPs\", []) and \"inet $ip/\" in addresses else 1)'" \
+	"ExecStart=$smbd --foreground --no-process-group --configfile=$config" \
+	'Restart=on-failure' \
+	'RestartSec=10' \
+	'' \
+	'[Install]' \
+	'WantedBy=multi-user.target' > "$temp/service"
+
+printf 'Creating isolated Samba state and configuration. If setup is interrupted, remove the listed files and state directory before retrying.\n'
+check_listeners
+check_targets
+"${sudo_cmd[@]}" install -d -m 700 "$state/private" "$state/state" "$state/cache" "$state/lock" "$state/run"
+"${sudo_cmd[@]}" install -d -m 755 /etc/samba
+"${sudo_cmd[@]}" install -m 600 "$temp/smb.conf" "$config"
+printf 'Set a separate Samba password for %s when prompted.\n' "$username"
+"${sudo_cmd[@]}" smbpasswd -c "$config" -a "$username"
+"${sudo_cmd[@]}" install -m 644 "$temp/service" "$unit"
+"${sudo_cmd[@]}" systemctl daemon-reload
+"${sudo_cmd[@]}" systemctl enable --now samba-tailscale.service || die 'The Samba service did not start; inspect journalctl -u samba-tailscale.service. Installed files remain, and systemd may retry.'
+systemctl is-active --quiet samba-tailscale.service || die 'The Samba service is not active; inspect journalctl -u samba-tailscale.service. Installed files remain, and systemd may retry.'
+
+printf '\nConnect your phone to the same tailnet and open smb://%s/Phone in an SMB file manager.\n' "$ip"
+printf 'Sign in as %s with the Samba password. Folder and parent-directory permissions must allow that Linux account access.\n' "$username"
+printf 'Tailscale access rules and the host firewall must allow TCP 445. If the Tailscale IP changes, update the service configuration.\n'
