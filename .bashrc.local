@@ -66,3 +66,7 @@ late|all)
     unset _bashrc_gopath
     ;;
 esac
+
+# Java environment variables
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
+export PATH="$JAVA_HOME/bin:$PATH"

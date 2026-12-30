@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+
+# ==========================================
+# Name    : Home Server Setup
+# Version : 1.0.0
+# Description: Script to set up and manage a home server environment, ensuring systemd and systemd-logind are properly installed and configured.
+# Author  : Rion
+# ==========================================
+
+set -e
+
+CONFIG="/etc/systemd/logind.conf.d/99-home-server.conf"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+TARGETS=(
+    sleep.target
+    suspend.target
+    hibernate.target
+    hybrid-sleep.target
+    suspend-then-hibernate.target
+)
+
+if [[ $EUID -ne 0 ]]; then
+    echo "Run using: sudo $0"
+    exit 1
+fi
+
+install_systemd_if_missing() {
+    local ID='' answer
+
+    if [[ -r /etc/os-release ]]; then
+        . /etc/os-release
+    fi
+    if [[ $ID != arch ]] || ! command -v pacman >/dev/null 2>&1; then
+        echo "Cannot determine a supported package installation. Install or repair systemd and systemd-logind using your distribution's instructions." >&2
+        return 1
+    fi
+    if ! pacman -Qq >/dev/null 2>&1; then
+        echo "Cannot query the pacman package database; inspect it before continuing." >&2
+        return 1
+    fi
+    if pacman -Qq systemd >/dev/null 2>&1; then
+        echo "The systemd package is already installed; inspect or repair its missing files manually." >&2
+        return 1
+    fi
+
+    echo "The Arch systemd package is missing. Package hooks may enable, start, or restart services."
+    if ! read -r -p "Install systemd with pacman? [y/N] " answer || [[ ! $answer =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        echo "Installation declined."
+        return 1
+    fi
+    if ! pacman -S --needed -- systemd; then
+        echo "systemd installation failed; inspect pacman output and repair any partial installation." >&2
+        return 1
+    fi
+}
+
+ensure_manager() {
+    if [[ ! -d /run/systemd/system ]]; then
+        echo "A running systemd system manager is required. Boot with systemd before using this action." >&2
+        return 1
+    fi
+    if ! command -v systemctl >/dev/null 2>&1; then
+        install_systemd_if_missing || return 1
+        if ! command -v systemctl >/dev/null 2>&1; then
+            echo "systemctl is still unavailable after installation." >&2
+            return 1
+        fi
+    fi
+    if ! systemctl show --property=Version --value >/dev/null; then
+        echo "Cannot contact the systemd system manager; check systemctl and the system bus." >&2
+        return 1
+    fi
+}
+
+ensure_logind() {
+    local load_state active_state answer
+
+    if ! load_state=$(systemctl show --property=LoadState --value systemd-logind.service); then
+        echo "Cannot inspect systemd-logind.service." >&2
+        return 1
+    fi
+    if [[ $load_state == not-found ]]; then
+        install_systemd_if_missing || return 1
+        if ! load_state=$(systemctl show --property=LoadState --value systemd-logind.service); then
+            echo "Cannot inspect systemd-logind.service after installation." >&2
+            return 1
+        fi
+    fi
+    if [[ $load_state != loaded ]]; then
+        echo "systemd-logind.service is not usable (load state: ${load_state:-unknown}); inspect its unit and configuration." >&2
+        return 1
+    fi
+    if ! active_state=$(systemctl show --property=ActiveState --value systemd-logind.service); then
+        echo "Cannot inspect the state of systemd-logind.service." >&2
+        return 1
+    fi
+    case $active_state in
+        active) return 0 ;;
+        inactive|failed)
+            echo "systemd-logind.service is installed but $active_state. Starting it may affect login sessions."
+            if ! read -r -p "Start systemd-logind.service? [y/N] " answer || [[ ! $answer =~ ^[Yy]([Ee][Ss])?$ ]]; then
+                echo "Service start declined."
+                return 1
+            fi
+            if ! systemctl start systemd-logind.service || ! systemctl is-active --quiet systemd-logind.service; then
+                echo "systemd-logind.service did not start successfully; inspect its status and logs." >&2
+                return 1
+            fi
+            ;;
+        *)
+            echo "systemd-logind.service is in state ${active_state:-unknown}; wait or inspect its status before continuing." >&2
+            return 1
+            ;;
+    esac
+}
+
+show_access() {
+    local addresses interface address
+
+    echo
+    echo "=== Network Access ==="
+    if command -v ip >/dev/null 2>&1 && addresses=$(ip -o -4 address show up scope global 2>/dev/null) && [[ -n $addresses ]]; then
+        while read -r _ interface _ address _; do
+            printf 'IPv4: %s (%s)\n' "${address%%/*}" "$interface"
+            printf '  Samba: smb://%s/ (configured shares, TCP 445)\n' "${address%%/*}"
+            printf '  Jellyfin: http://%s:8096/\n' "${address%%/*}"
+            printf '  Prowlarr: http://%s:9696/\n' "${address%%/*}"
+            printf '  AdGuard Home setup: http://%s:3000/\n' "${address%%/*}"
+            printf '  Transmission: http://%s:9091/\n' "${address%%/*}"
+        done <<< "$addresses"
+        echo "Addresses may change unless reserved or configured statically."
+        echo "For a stable address without changing this host, reserve it in your router's DHCP settings."
+    else
+        echo "No active global IPv4 address found, or the ip command is unavailable."
+    fi
+    if command -v ss >/dev/null 2>&1; then
+        echo "Listening TCP sockets (the application determines its protocol and URL):"
+        ss -lnt || echo "Unable to inspect listening sockets."
+    else
+        echo "Install iproute2 to inspect listening TCP sockets with ss."
+    fi
+    echo "A listening socket does not guarantee remote access; check bind address and firewall."
+    echo "Service addresses above are default candidates only, not verified endpoints; ports and bindings can change."
+    echo "AdGuard Home's dashboard commonly uses port 80 after setup; DNS normally uses port 53."
+    echo "Transmission may only permit local RPC access until configured."
+    echo "Keep administration interfaces private, enable authentication, and use secure transport for remote access."
+}
+
+stage_static_address() {
+    local interface address gateway dns answer uuid
+
+    if ! command -v nmcli >/dev/null 2>&1; then
+        echo "NetworkManager and nmcli are required for this option; alternatively reserve an address in your DHCP server."
+        return
+    fi
+    echo "Create a separate, inactive Ethernet profile with a static IPv4 address."
+    echo "Reserve the address outside the DHCP pool and verify gateway and DNS settings first."
+    echo "Activating the profile later can disconnect you; keep local recovery access."
+    read -r -p "Ethernet interface: " interface || return 0
+    read -r -p "Static IPv4 address/prefix (e.g. 192.168.1.10/24): " address || return 0
+    read -r -p "IPv4 gateway: " gateway || return 0
+    read -r -p "IPv4 DNS server(s), comma-separated: " dns || return 0
+    if [[ -z $interface || $address != */* || -z $gateway || -z $dns ]]; then
+        echo "Interface, address with prefix, gateway, and DNS are required; nothing changed."
+        return
+    fi
+    echo "Profile: $interface, address $address, gateway $gateway, DNS $dns"
+    if ! read -r -p "Create this inactive profile? [y/N] " answer || [[ ! $answer =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        echo "No network configuration changed."
+        return
+    fi
+    if ! read -r uuid < /proc/sys/kernel/random/uuid || [[ -z $uuid ]]; then
+        echo "Cannot generate a profile UUID; nothing changed." >&2
+        return
+    fi
+    if ! nmcli connection add type ethernet ifname "$interface" \
+        connection.id "home-server-$interface" connection.uuid "$uuid" \
+        connection.autoconnect no ipv4.method manual ipv4.addresses "$address" \
+        ipv4.gateway "$gateway" ipv4.dns "$dns"; then
+        echo "Could not create the static profile; inspect NetworkManager before retrying." >&2
+        return
+    fi
+    echo "Static profile created but not activated. UUID: $uuid"
+    echo "Review it with: nmcli connection show uuid $uuid"
+    echo "With local recovery access, activate it using: nmcli connection up uuid $uuid"
+    echo "For boot-time use, enable autoconnect after testing: nmcli connection modify uuid $uuid connection.autoconnect yes"
+    echo "Other profiles may still take precedence. Restore Default Mode does not remove this profile."
+}
+
+install_applications() {
+    local ID='' answer package failed=0
+    local packages=(samba jellyfin-server jellyfin-web prowlarr adguardhome transmission-cli)
+
+    if [[ -r /etc/os-release ]]; then
+        . /etc/os-release
+    fi
+    if [[ $ID != arch ]] || ! command -v pacman >/dev/null 2>&1; then
+        echo "Application installation currently supports Arch Linux with pacman only."
+        return
+    fi
+    if ! pacman -Qq >/dev/null 2>&1; then
+        echo "Cannot query the pacman package database; inspect it before continuing." >&2
+        return
+    fi
+
+    echo "Install missing packages: ${packages[*]} (where available in configured repositories)."
+    echo "Package hooks may start or restart services. Existing configuration is not intentionally replaced,"
+    echo "but pacman may create .pacnew files. Review package and hook output."
+    echo "Keep Arch fully upgraded before installing; this script does not refresh the package database."
+    echo "The script does not directly change firewall, DNS, network, or service activation here."
+    if ! read -r -p "Proceed with package installation? [y/N] " answer || [[ ! $answer =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        echo "Application installation declined."
+        return
+    fi
+
+    for package in "${packages[@]}"; do
+        if pacman -Qq "$package" >/dev/null 2>&1; then
+            echo "$package: already installed."
+        elif ! pacman -Si -- "$package" >/dev/null 2>&1; then
+            echo "$package: unavailable in configured repositories; not installed."
+            failed=1
+        elif ! pacman -S --needed -- "$package"; then
+            echo "$package: installation failed; inspect pacman output before retrying." >&2
+            failed=1
+        elif ! pacman -Qq "$package" >/dev/null 2>&1; then
+            echo "$package: package state could not be verified after installation." >&2
+            failed=1
+        else
+            echo "$package: installed."
+        fi
+    done
+    if ! pacman -Qq prowlarr >/dev/null 2>&1; then
+        echo "Prowlarr alternative: https://aur.archlinux.org/packages/prowlarr"
+        echo "Install git and base-devel through pacman if needed. As a normal user, run:"
+        echo "  git clone https://aur.archlinux.org/prowlarr.git"
+        echo "review the PKGBUILD and all referenced files, sources and dependencies before building."
+        echo "In the reviewed checkout run makepkg -s as that user (it may install dependencies),"
+        echo "then review the resulting package"
+        echo "and install the exact package file with sudo pacman -U. Never run makepkg as root."
+        echo "AUR content is unofficial; resolve dependency/build failures manually before retrying."
+    fi
+    if (( failed )); then
+        echo "Some packages were not installed or verified; review the messages above."
+    else
+        echo "All requested packages are installed."
+    fi
+    echo "Services are not started by this menu; configure and secure them before activation."
+    show_access
+}
+
+activate_application() {
+    local selection unit package answer active enabled result=0
+
+    echo "Choose a service to enable and start:"
+    echo "1. Samba   2. Jellyfin   3. Prowlarr   4. AdGuard Home   5. Transmission   6. Cancel"
+    read -r -p "Service: " selection || return
+    case $selection in
+        1) unit=smb.service; package=samba ;;
+        2) unit=jellyfin.service; package=jellyfin-server ;;
+        3) unit=prowlarr.service; package=prowlarr ;;
+        4) unit=adguardhome.service; package=adguardhome ;;
+        5) unit=transmission-daemon.service; package=transmission-cli ;;
+        6) return ;;
+        *) echo "Invalid service."; return ;;
+    esac
+    if ! command -v pacman >/dev/null 2>&1 || ! pacman -Qq "$package" >/dev/null 2>&1; then
+        echo "$package is not installed or its package state cannot be checked."
+        return
+    fi
+    if ! ensure_manager; then
+        return
+    fi
+    echo "Starting $unit can expose existing configuration and administration interfaces."
+    echo "Before proceeding, restrict access to a trusted network or localhost, including IPv6;"
+    echo "protect setup screens and enable authentication. This script cannot verify those protections."
+    echo "Samba needs configured shares and users; Jellyfin and AdGuard have initial setup screens."
+    echo "Prowlarr and Transmission require private, authenticated administration."
+    echo "AdGuard DNS may conflict with an existing resolver on port 53; no DNS settings are changed."
+    if ! read -r -p "Type PRIVATE to confirm protections are in place: " answer || [[ $answer != PRIVATE ]]; then
+        echo "Service activation declined."
+        return
+    fi
+    if ! read -r -p "Enable at boot and start $unit now? [y/N] " answer || [[ ! $answer =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        echo "Service activation declined."
+        return
+    fi
+    if ! systemctl enable --now "$unit"; then
+        echo "$unit: enable/start failed; it may be partially enabled or running." >&2
+        result=1
+    fi
+    active=$(systemctl is-active "$unit") || result=1
+    enabled=$(systemctl is-enabled "$unit") || result=1
+    echo "$unit: active=${active:-unknown}, enabled=${enabled:-unknown}."
+    if [[ $active != active || $enabled != enabled ]]; then
+        result=1
+    fi
+    if (( result )); then
+        echo "Inspect: systemctl status $unit; journalctl -u $unit. No automatic rollback was attempted."
+    fi
+    show_access
+}
+
+show_application_status() {
+    local unit active enabled
+
+    echo
+    echo "=== Application Service Status ==="
+    for unit in smb.service jellyfin.service prowlarr.service adguardhome.service transmission-daemon.service; do
+        active=$(systemctl is-active "$unit" 2>/dev/null) || true
+        enabled=$(systemctl is-enabled "$unit" 2>/dev/null) || true
+        printf '%-30s active=%s enabled=%s\n' "$unit" "${active:-unknown}" "${enabled:-unknown}"
+    done
+}
+
+enable_server() {
+    echo -e "${CYAN}Configuring home server...${NC}"
+
+    mkdir -p /etc/systemd/logind.conf.d
+
+    cat > "$CONFIG" <<EOF
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+IdleAction=ignore
+EOF
+
+    echo -e "${GREEN}[OK] Lid close behaviour configured.${NC}"
+
+    systemctl mask "${TARGETS[@]}"
+
+    echo -e "${GREEN}[OK] Sleep and suspend disabled.${NC}"
+
+    echo -e "${GREEN}[OK] Home server configuration complete.${NC}"
+    echo -e "${YELLOW}Reboot to apply all changes.${NC}"
+    show_access
+}
+
+restore_default() {
+    rm -f "$CONFIG"
+
+    systemctl unmask "${TARGETS[@]}"
+
+    echo -e "${GREEN}[OK] Home server settings removed.${NC}"
+    echo -e "${YELLOW}Reboot to apply changes.${NC}"
+}
+
+show_status() {
+    echo -e "${CYAN}=== Home Server Status ===${NC}"
+
+    if [[ -f "$CONFIG" ]]; then
+        cat "$CONFIG"
+    else
+        echo "Home server configuration not found."
+    fi
+
+    echo
+    echo "=== Sleep Status ==="
+
+    for target in "${TARGETS[@]}"; do
+        printf "%-35s %s\n" \
+            "$target" "$(systemctl is-enabled "$target" || true)"
+    done
+
+    show_application_status
+    echo
+    uptime
+    show_access
+}
+
+while true; do
+    echo -e "\n${CYAN}====================================${NC}"
+    echo -e "${CYAN}              Home Server Manager     ${NC}"
+    echo -e "${CYAN}====================================${NC}"
+    echo "1. Enable Home Server Mode"
+    echo "2. Restore Default Mode"
+    echo "3. Show Configuration Status"
+    echo "4. Exit"
+    echo "5. Prepare Static IPv4 Profile (NetworkManager Ethernet)"
+    echo "6. Install Home Server Applications (Arch)"
+    echo "7. Enable and Start a Secured Application"
+
+    read -rp "Select an option: " choice || exit 0
+
+    case "$choice" in
+        1) if ensure_manager && ensure_logind; then enable_server; fi ;;
+        2) if ensure_manager; then restore_default; fi ;;
+        3) if ensure_manager; then show_status; fi ;;
+        4) exit 0 ;;
+        5) stage_static_address ;;
+        6) install_applications ;;
+        7) activate_application ;;
+        *) echo "Invalid option." ;;
+    esac
+done

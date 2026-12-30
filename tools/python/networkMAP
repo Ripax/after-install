@@ -1,0 +1,123 @@
+#!/usr/bin/env python
+"""Discover responsive hosts in one bounded IPv4 network."""
+
+import argparse
+import ipaddress
+import json
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+
+def fail(message):
+	raise ValueError(message)
+
+
+def run(command):
+	try:
+		result = subprocess.run(command, capture_output=True, text=True, check=False)
+	except OSError as error:
+		fail(f"Cannot run {command[0]}: {error}")
+	if result.stderr:
+		print(result.stderr.rstrip(), file=sys.stderr)
+	if result.returncode:
+		fail(f"{command[0]} failed with exit status {result.returncode}")
+	return result.stdout
+
+
+def require(command, package):
+	if not shutil.which(command):
+		fail(f"Missing {command}; install {package} using your distribution's package manager.")
+
+
+def network_for(value):
+	try:
+		network = ipaddress.ip_network(value, strict=False)
+	except ValueError:
+		fail(f"Invalid IPv4 address or CIDR: {value}")
+	if network.version != 4:
+		fail("Only IPv4 addresses and networks are supported.")
+	if network.num_addresses > 256:
+		fail("Scope is too large; specify an IPv4 network of at most 256 addresses (/24 or smaller).")
+	return network
+
+
+def automatic_scope():
+	require("ip", "iproute2")
+	try:
+		routes = json.loads(run(["ip", "-j", "-4", "route", "show", "default"]))
+		route = next(route for route in routes if route.get("dev"))
+		addresses = json.loads(run(["ip", "-j", "-4", "addr", "show", "dev", route["dev"]]))
+		candidates = [address for interface in addresses for address in interface.get("addr_info", [])
+					  if address.get("family") == "inet" and address.get("scope") == "global"]
+		preferred = route.get("prefsrc", route.get("src"))
+		address = next((item for item in candidates if item.get("local") == preferred), None)
+		if address is None:
+			address = next(iter(candidates))
+		local = ipaddress.IPv4Interface(f"{address['local']}/{address['prefixlen']}")
+	except (ValueError, KeyError, TypeError, StopIteration) as error:
+		fail(f"Cannot determine an IPv4 scope from the default route; specify a CIDR explicitly ({error}).")
+	prefix = max(local.network.prefixlen, 24)
+	return ipaddress.IPv4Network(f"{local.ip}/{prefix}", strict=False), route["dev"]
+
+
+def discover(network):
+	require("nmap", "nmap")
+	output = run(["nmap", "-sn", "-n", "--max-retries", "2", "--host-timeout", "15s",
+				  "-oX", "-", str(network)])
+	try:
+		root = ET.fromstring(output)
+		finished = root.find("./runstats/finished")
+		if root.tag != "nmaprun" or finished is None or finished.get("exit") != "success":
+			fail("nmap did not report a successful completed scan.")
+		hosts = []
+		for host in root.findall("host"):
+			status = host.find("status")
+			if status is None or status.get("state") != "up":
+				continue
+			addresses = host.findall("address")
+			ipv4 = next((item.get("addr") for item in addresses if item.get("addrtype") == "ipv4"), None)
+			mac = next((item for item in addresses if item.get("addrtype") == "mac"), None)
+			if ipv4:
+				hosts.append((ipaddress.IPv4Address(ipv4), mac))
+	except (ET.ParseError, ValueError) as error:
+		fail(f"Cannot parse nmap results: {error}")
+	return sorted(hosts, key=lambda host: host[0])
+
+
+def main():
+	parser = argparse.ArgumentParser(
+		description="Actively discover responsive hosts in one IPv4 network you are authorized to scan.",
+		epilog="Results are incomplete: filtered or offline hosts may not respond, and unreachable subnets cannot be mapped. No ports are scanned.")
+	parser.add_argument("target", nargs="?", help="IPv4 address or CIDR, maximum /24; defaults to the default-route interface's local network (capped at /24)")
+	parser.add_argument("--show-scope", action="store_true", help="show the selected scope without sending discovery probes")
+	args = parser.parse_args()
+	try:
+		if args.target:
+			network, interface = network_for(args.target), None
+		else:
+			network, interface = automatic_scope()
+		print(f"Scope: {network}" + (f" (default-route interface: {interface})" if interface else ""), flush=True)
+		if args.show_scope:
+			return 0
+		print("Active host discovery; only responsive, reachable hosts may appear.", flush=True)
+		hosts = discover(network)
+		print("IP address       MAC address        Vendor")
+		for address, mac in hosts:
+			mac_address = mac.get("addr", "-") if mac is not None else "-"
+			vendor = mac.get("vendor", "-") if mac is not None else "-"
+			print(f"{address!s:<16} {mac_address:<18} {' '.join(vendor.split())}")
+		print(f"Responsive hosts: {len(hosts)}")
+		return 0
+	except ValueError as error:
+		print(f"networkMAP: {error}", file=sys.stderr)
+		return 1
+
+
+if __name__ == "__main__":
+	try:
+		sys.exit(main())
+	except KeyboardInterrupt:
+		print("\nnetworkMAP: interrupted", file=sys.stderr)
+		sys.exit(130)

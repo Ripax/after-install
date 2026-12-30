@@ -86,6 +86,25 @@ script=$temp/fixture-script
 printf 'ID=ubuntu\n' > "$temp/os-release"
 export MOCK_HEADER_TEST=1
 
+for source_mode in dash-s dev-stdin pipe-dash-s pipe-dev-stdin; do
+    : > "$temp/calls"
+    case $source_mode in
+        dash-s) command=(bash -s); input=file ;;
+        dev-stdin) command=(bash /dev/stdin); input=file ;;
+        pipe-dash-s) command=(bash -s); input=pipe ;;
+        pipe-dev-stdin) command=(bash /dev/stdin); input=pipe ;;
+    esac
+    if [[ $input == file ]]; then
+        if "${command[@]}" < "$script" > "$temp/output" 2>&1; then
+            printf 'Script source on stdin was accepted: %s\n' "$source_mode" >&2; exit 1
+        fi
+    elif cat "$script" | "${command[@]}" > "$temp/output" 2>&1; then
+        printf 'Script source on stdin was accepted: %s\n' "$source_mode" >&2; exit 1
+    fi
+    grep -Fq 'Cannot read prompts while the script source is stdin' "$temp/output"
+    [[ ! -s $temp/calls ]]
+done
+
 for scenario in current dirty update ahead diverged shallow unknown collision offline hang no-remote ancestry-error malformed unavailable; do
     : > "$temp/calls"
     if env MOCK_GIT="$scenario" MOCK_BUSY=1 bash "$script" > "$temp/output" 2>&1; then
@@ -574,6 +593,96 @@ grep -Fq "path = $temp/jobs/new-share" "$temp/generated.conf"
 [[ $(stat -c '%u:%g:%a' "$temp/jobs/new-share") == "$(id -u):$(id -g):700" ]]
 [[ $(stat -c '%u:%g:%a' "$temp/jobs") == "$jobs_mode" ]]
 
+absolute_base="$temp/absolute fixture"
+mkdir "$absolute_base"
+absolute_mode=$(stat -c '%u:%g:%a' "$absolute_base")
+absolute_share="$absolute_base/first/second/share folder"
+: > "$temp/calls"
+if printf '%s\n%s\nn\n' "$absolute_share" "$username" | bash "$script" > "$temp/output" 2>&1; then
+    printf 'Missing absolute path cancellation was accepted\n' >&2; exit 1
+fi
+grep -Fq "Create missing parent $absolute_base/first with mode 755" "$temp/output"
+grep -Fq "Create missing parent $absolute_base/first/second with mode 755" "$temp/output"
+grep -Fq "Create new directory $absolute_share" "$temp/output"
+[[ ! -e $absolute_base/first ]]
+! grep -Eq '^(sudo|install|smbpasswd|apt-get|dnf) |^pacman <-S>' "$temp/calls"
+if ! (umask 077; printf '%s\n%s\ny\n' "$absolute_share" "$username" | bash "$script" > "$temp/output" 2>&1); then
+    cat "$temp/output" >&2; exit 1
+fi
+[[ $(stat -c '%u:%g:%a' "$absolute_base") == "$absolute_mode" ]]
+[[ $(stat -c '%u:%g:%a' "$absolute_base/first") == "$(id -u):$(id -g):755" ]]
+[[ $(stat -c '%u:%g:%a' "$absolute_base/first/second") == "$(id -u):$(id -g):755" ]]
+[[ $(stat -c '%u:%g:%a' "$absolute_share") == "$(id -u):$(id -g):700" ]]
+grep -Fq "path = $absolute_share" "$temp/generated.conf"
+if ! printf '%s\n%s\ny\n' "$absolute_share" "$username" | bash "$script" > "$temp/output" 2>&1; then
+    cat "$temp/output" >&2; exit 1
+fi
+grep -Fq 'Existing folder: ownership and permissions will not be changed.' "$temp/output"
+[[ $(stat -c '%u:%g:%a' "$absolute_share") == "$(id -u):$(id -g):700" ]]
+if ! printf '%s\n%s\ny\n' "$absolute_base/direct" "$username" | bash "$script" > "$temp/output" 2>&1; then
+    cat "$temp/output" >&2; exit 1
+fi
+[[ $(stat -c '%u:%g:%a' "$absolute_base/direct") == "$(id -u):$(id -g):700" ]]
+[[ $(stat -c '%u:%g:%a' "$absolute_base") == "$absolute_mode" ]]
+grep -Fq "path = $absolute_base/direct" "$temp/generated.conf"
+
+ln -s "$absolute_base" "$temp/absolute-link"
+for invalid in "$temp/absolute-link/missing" "$absolute_base/first/../missing" "$absolute_base//missing" "$absolute_base/missing/" "$temp/calls/child" "$absolute_base/first/"$'bad\tname'; do
+    if printf '%s\n' "$invalid" | bash "$script" > "$temp/output" 2>&1; then
+        printf 'Unsafe absolute path was accepted: %q\n' "$invalid" >&2; exit 1
+    fi
+done
+[[ ! -e $absolute_base/missing && ! -e $absolute_base/first/$'bad\tname' ]]
+
+if (( EUID != 0 )); then
+    if printf '%s\n%s\ny\n' "$absolute_base/first/race" "$username" | env MOCK_CREATE_RACE=1 bash "$script" > "$temp/output" 2>&1; then
+        printf 'Competing absolute destination was accepted\n' >&2; exit 1
+    fi
+    grep -Fq 'Directory creation failed' "$temp/output"
+    [[ $(stat -c '%a' "$absolute_base/first/race") == 755 ]]
+    if printf '%s\n%s\ny\n' "$absolute_base/fail/parent/share" "$username" | env MOCK_STAGE_FAIL=1 bash "$script" > "$temp/output" 2>&1; then
+        printf 'Nested absolute staging failure was accepted\n' >&2; exit 1
+    fi
+    grep -Fq 'injected failure' "$temp/output"
+    [[ ! -e $absolute_base/fail && -z $(find "$absolute_base" -maxdepth 1 -name '.samba-share-*' -print -quit) ]]
+    mkdir "$absolute_base/race-target"
+    ln -s "$absolute_base/race-target" "$temp/race-target"
+    for race in directory symlink; do
+        if printf '%s\n%s\ny\n' "$absolute_base/contested/share" "$username" | env MOCK_PARENT_RACE="$race" bash "$script" > "$temp/output" 2>&1; then
+            printf 'Competing absolute parent %s was accepted\n' "$race" >&2; exit 1
+        fi
+        grep -Fq 'Directory creation failed' "$temp/output"
+        [[ ! -e $absolute_base/contested/share && -z $(find "$absolute_base/race-target" -mindepth 1 -print -quit) ]]
+        if [[ $race == directory ]]; then
+            [[ $(stat -c '%a' "$absolute_base/contested") == 711 ]]
+            /bin/rmdir "$absolute_base/contested"
+        else
+            [[ -L $absolute_base/contested ]]
+            /bin/rm "$absolute_base/contested"
+        fi
+    done
+    /bin/rm "$temp/race-target"
+    mkdir "$absolute_base/replace"
+    if printf '%s\n%s\ny\n' "$absolute_base/replace/share" "$username" | env MOCK_PARENT_RACE=replace bash "$script" > "$temp/output" 2>&1; then
+        printf 'Replaced absolute parent was accepted\n' >&2; exit 1
+    fi
+    grep -Fq 'parent directory changed since confirmation' "$temp/output"
+    [[ ! -e $absolute_base/replace/share && ! -e $absolute_base/replace-displaced/share ]]
+    if printf '%s\n%s\ny\n' "$absolute_base/access/share" "$username" | env MOCK_ACCESS_FAIL=1 bash "$script" > "$temp/output" 2>&1; then
+        printf 'Absolute path traversal failure was accepted\n' >&2; exit 1
+    fi
+    grep -Fq 'selected user cannot traverse' "$temp/output"
+    grep -Fq 'If a new directory remains' "$temp/output"
+    [[ $(stat -c '%a' "$absolute_base/access") == 755 && $(stat -c '%a' "$absolute_base/access/share") == 700 ]]
+    mkdir -p "$absolute_base/unsafe/parent"
+    chmod 777 "$absolute_base/unsafe"
+    if printf '%s\n%s\ny\n' "$absolute_base/unsafe/parent/share" "$username" | bash "$script" > "$temp/output" 2>&1; then
+        printf 'Unsafe absolute ancestor was accepted\n' >&2; exit 1
+    fi
+    grep -Fq 'existing ancestor ownership or permissions are unsafe' "$temp/output"
+    [[ ! -e $absolute_base/unsafe/parent/share && $(stat -c '%a' "$absolute_base/unsafe") == 777 ]]
+fi
+
 mv "$temp/jobs" "$temp/jobs-original"
 if printf '%s\n%s\nn\n' 'first-share' "$username" | bash "$script" > "$temp/output" 2>&1; then
     printf 'Missing parent cancellation was accepted\n' >&2; exit 1
@@ -659,6 +768,14 @@ for invalid in '' '.' '..' '../escape' 'a/../escape' 'bad%name' 'bad;name' 'bad#
         printf 'Invalid folder was accepted: %q\n' "$invalid" >&2; exit 1
     fi
 done
+reported_input='[[ $folder == /* && -d $folder ]] || die '\''The folder must be an existing absolute path.'\'''
+: > "$temp/calls"
+if printf '%s\n' "$reported_input" | bash "$script" > "$temp/output" 2>&1; then
+    printf 'Shell source was accepted as a folder\n' >&2; exit 1
+fi
+grep -Fq 'Enter a folder name such as my-share, or an absolute path such as /home/user/my-share' "$temp/output"
+! grep -Fq 'Cannot resolve the folder' "$temp/output"
+! grep -Eq '^(sudo|install|smbpasswd|apt-get|dnf) |^pacman <-S>' "$temp/calls"
 if printf '%s\n' 'new-share' | bash "$script" > "$temp/output" 2>&1; then
     printf 'Existing named share was accepted\n' >&2; exit 1
 fi

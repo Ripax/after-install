@@ -78,6 +78,7 @@ if [[ ${1:-} == --help ]]; then
 	exit 0
 fi
 [[ $# == 0 ]] || die 'No arguments are supported; use --help for usage.'
+[[ -n ${BASH_SOURCE[0]:-} && ! ${BASH_SOURCE[0]} -ef /dev/stdin ]] || die 'Cannot read prompts while the script source is stdin. Run a saved script file with bash, then enter answers at its prompts.'
 
 remote_refs() (
 	local repo=$1 remote=$2 ref=$3 url
@@ -344,8 +345,11 @@ fi
 if (( blocked )); then die 'Preflight blocked; resolve the issues above and retry. No changes made.'; fi
 
 ui_section 'Share details'
-ui_message 'A missing absolute path can also be created after confirmation.'
-ui_prompt folder 'Folder to share (name or existing absolute path):' || die 'Cancelled; no changes made.'
+ui_message 'A folder name creates a directory under /jobs. A missing absolute path can also be created after confirmation.'
+ui_prompt folder 'Folder to share (name or existing absolute path, or new absolute path):' || die 'Cancelled; no changes made.'
+if [[ $folder != /* && ! $folder =~ ^[a-zA-Z0-9_][a-zA-Z0-9._\ -]*$ ]]; then
+	die 'Enter a folder name such as my-share, or an absolute path such as /home/user/my-share. Do not enter shell commands or relative paths.'
+fi
 valid_samba_path() {
 	local LC_ALL=C
 	[[ $1 != *[$'%#;\\']* && $1 != *[[:cntrl:]]* && $1 != *[[:space:]] ]]
@@ -356,14 +360,14 @@ new_parent=0
 parent_identity=''
 if [[ $folder == /* ]]; then
 	if [[ -d $folder ]]; then
-		IFS= read -r -d '' folder < <(realpath -ze -- "$folder") || die 'Cannot resolve the folder.'
+		IFS= read -r -d '' folder < <(realpath -ze -- "$folder") || die 'Cannot resolve the folder. Check the path and its permissions, then retry.'
 	else
 		[[ ! -e $folder && ! -L $folder ]] || die 'The path exists but is not a directory.'
 		[[ $folder != *'//'* && $folder != */./* && $folder != */../* && $folder != */. && $folder != */.. && $folder != */ ]] || die 'New absolute paths must be normalized, without empty, dot, or dot-dot components.'
 		new_folder=1
 	fi
 else
-	[[ $folder =~ ^[a-zA-Z0-9_][a-zA-Z0-9._\ -]*$ && $folder != *[[:space:]] ]] || die 'Enter a simple folder name or an existing absolute path; relative paths and traversal are not supported.'
+	[[ $folder != *[[:space:]] ]] || die 'Folder names cannot end in whitespace.'
 	folder=/jobs/$folder
 	[[ ! -e $folder && ! -L $folder ]] || die "Folder already exists: $folder. Enter its absolute path to use it without changing ownership."
 	new_folder=1
@@ -404,7 +408,8 @@ ui_message "Share: $folder"
 ui_message "Linux account: $username"
 if (( new_folder )); then
 	ui_message "Create new directory $folder, owned by $username with mode 700; its parents must allow that user to traverse them."
-	for missing_parent in "${missing_parents[@]}"; do ui_message "Create missing parent $missing_parent with mode 755."; done
+	for missing_parent in "${missing_parents[@]}"; do ui_message "Create missing parent $missing_parent with mode 755, owned by the privileged account."; done
+	ui_message "A temporary .samba-share-* staging directory is created in $container and normally removed or renamed."
 	ui_message 'Existing ancestors must be owned by root or the privileged account and not writable by others unless they have the sticky bit; the staging parent must be owned by the privileged account.'
 	ui_message 'If later setup fails, the new directory remains; inspect it and use its absolute path when retrying.'
 else

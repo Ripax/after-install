@@ -1,6 +1,31 @@
 # after-install-linux
 install helper for linux, workstation
 
+## Network discovery
+
+`tools/python/networkMAP` actively probes IPv4 hosts you are authorized to
+scan. It needs Python 3 and `nmap`; automatic scope selection also needs
+`ip` from iproute2. Install missing dependencies using the target
+distribution's package manager. Nothing is installed automatically.
+
+```bash
+tools/python/networkMAP --show-scope
+tools/python/networkMAP
+tools/python/networkMAP --show-scope 192.168.1.0/24
+tools/python/networkMAP 192.168.1.0/24
+```
+
+By default, the script chooses an IPv4 address on the default-route interface
+and scans its connected network, limited to the local `/24` for larger
+networks. Supply an IPv4 address or CIDR to select a different scope; the
+maximum is 256 addresses. `--show-scope` does not send probes. Discovery uses
+`nmap -sn` without a port scan or DNS lookups, and does not require root;
+its probe methods and available MAC/vendor information depend on privileges and
+network location. It only reports hosts that respond. Firewalls, timeouts,
+host discovery restrictions, routing and isolated networks can hide devices;
+an unreachable subnet cannot be mapped. The script does not recursively
+discover or scan other subnets.
+
 ## File deployment
 
 `make` and `make install` copy the configured file trees and dotfiles into
